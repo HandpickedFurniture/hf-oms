@@ -1,0 +1,10 @@
+{
+  "name": "HF OMS",
+  "short_name": "HF OMS",
+  "description": "Handpicked Furniture order management for the warehouse",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F4F6FA",
+  "theme_color": "#1F3864",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

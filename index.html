@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>HF OMS</title>
+  <meta name="description" content="Handpicked Furniture order management for the warehouse">
+  <meta name="theme-color" content="#1F3864">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <!-- sign in -->
+  <section id="login" class="screen" hidden>
+    <form id="loginForm" class="login-card">
+      <img src="icon.svg" alt="" width="56" height="56">
+      <h1>HF OMS</h1>
+      <p class="muted">Handpicked Furniture orders for the warehouse</p>
+      <label>Email <input id="loginEmail" type="email" autocomplete="username" required></label>
+      <label>Password <input id="loginPassword" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Sign in</button>
+      <button class="btn link" type="button" id="forgotBtn">Forgot password?</button>
+      <p id="loginMsg" class="msg" role="status"></p>
+    </form>
+  </section>
+
+  <!-- first sign-in from an invite, or a password reset -->
+  <section id="setpw" class="screen" hidden>
+    <form id="setpwForm" class="login-card">
+      <img src="icon.svg" alt="" width="56" height="56">
+      <h1>Choose your password</h1>
+      <p class="muted" id="setpwWho"></p>
+      <label>New password <input id="pw1" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>Repeat it <input id="pw2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="btn primary" type="submit">Save and open HF OMS</button>
+      <p id="setpwMsg" class="msg" role="status"></p>
+    </form>
+  </section>
+
+  <!-- board -->
+  <section id="app" class="screen" hidden>
+    <header class="topbar">
+      <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>HF OMS</span><span id="demoTag" class="tag demo" hidden>DEMO</span></div>
+      <div class="tools">
+        <input id="search" type="search" placeholder="Search order, customer, SKU, AWB" aria-label="Search">
+        <div class="seg" role="group" aria-label="Order type">
+          <button data-type="all" class="on">All</button>
+          <button data-type="delivery">Delivery</button>
+          <button data-type="home_trial">Home trial</button>
+        </div>
+        <label class="chk"><input id="overdueOnly" type="checkbox"> Overdue only</label>
+        <button id="refreshBtn" class="btn small" title="Refresh">Refresh</button>
+        <button id="userBtn" class="btn small ghost"></button>
+      </div>
+    </header>
+    <div class="legend" aria-label="Legend">
+      <span><i class="lg solid"></i>Delivery</span>
+      <span><i class="lg dashed"></i>Home trial</span>
+      <span id="updated" class="muted"></span>
+    </div>
+    <nav id="tabs" class="tabs" aria-label="Status"></nav>
+    <main id="board" class="board"></main>
+  </section>
+
+  <!-- order detail -->
+  <aside id="drawer" class="drawer" hidden aria-modal="true" role="dialog">
+    <div class="drawer-panel">
+      <header class="drawer-head">
+        <div>
+          <div id="dTitle" class="d-title"></div>
+          <div id="dSub" class="muted"></div>
+        </div>
+        <button id="closeDrawer" class="btn ghost" aria-label="Close">Close</button>
+      </header>
+      <div id="dBody" class="drawer-body"></div>
+    </div>
+  </aside>
+
+  <!-- exception note -->
+  <dialog id="noteDlg">
+    <form method="dialog" id="noteForm">
+      <h3 id="noteTitle"></h3>
+      <label>What happened? <textarea id="noteText" rows="3" required></textarea></label>
+      <label>Photo (optional) <input id="notePhoto" type="file" accept="image/*" capture="environment"></label>
+      <div class="row end">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="printArea" class="print-area"></div>
+
+  <script type="module" src="app.js?v=1"></script>
+</body>
+</html>
