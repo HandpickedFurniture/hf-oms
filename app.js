@@ -6,6 +6,8 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const SUPABASE_URL = "https://jrevqijbzzwdcwxcnwfa.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I4J8srUWlXVnkI-9qGpPQg_XblXWZ8r"; // publishable key: safe in the browser
 const DEMO = new URLSearchParams(location.search).has("demo");
+// ?demo=1 shows the warehouse view; ?demo=hf shows the Handpicked view (with "Suggest alternative")
+const DEMO_ROLE = new URLSearchParams(location.search).get("demo") === "hf" ? "hf_admin" : "warehouse";
 // invite and reset links arrive as #access_token=...&type=invite|recovery; read it before the client clears the hash
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get("type");
 const sb = DEMO ? null : createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -33,6 +35,13 @@ const api = DEMO ? demoApi() : {
   },
   async comment(key, text, photo) { const { data, error } = await sb.rpc("fn_oms_comment", { p_key: key, p_text: text, p_photo: photo ?? null }); if (error) throw error; return data; },
   async setAwb(key, awb) { const { data, error } = await sb.rpc("fn_oms_set_awb", { p_key: key, p_awb: awb }); if (error) throw error; return data; },
+  async alternatives(key, line, q) {
+    const { data, error } = await sb.rpc("fn_oms_alternatives", { p_key: key, p_line_no: line, p_q: q || null }); if (error) throw error; return data || [];
+  },
+  async swap(key, line, itemSku, label, note) {
+    const { data, error } = await sb.rpc("fn_oms_swap", { p_key: key, p_line_no: line, p_item_sku: itemSku, p_warehouse_sku: label, p_note: note });
+    if (error) throw error; return data;
+  },
   async upload(key, file) {
     const blob = await shrink(file);
     const path = `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}/${Date.now()}.jpg`;
@@ -77,7 +86,7 @@ function visible() {
 
 // ---------------------------------------------------------------- board
 function cardHtml(o) {
-  const lines = (o.lines || []).map((l) => `<li><span>${esc(l.sku)} × ${esc(l.qty)}</span>${l.bin ? `<span class="bin">Bin ${esc(l.bin)}</span>` : ""}</li>`).join("");
+  const lines = (o.lines || []).map((l) => `<li><span>${esc(l.sku)} × ${esc(l.qty)}${l.replaced ? ' <span class="chip chg">changed</span>' : ""}</span>${l.bin ? `<span class="bin">Bin ${esc(l.bin)}</span>` : ""}</li>`).join("");
   const due = dueText(o);
   return `<button class="card s-${esc(o.status)} t-${esc(o.order_type)}${isOverdue(o) ? " overdue" : ""}" data-key="${esc(o.order_key)}">
     <div class="top"><span class="no">${esc(o.order_name)}</span>
@@ -123,7 +132,12 @@ async function openOrder(key, refresh) {
   const backBtn = EXC.includes(o.status) ? `<button class="btn" data-set="accepted">Back to Accepted</button>` : "";
   const due = dueText(o);
   const mapQ = encodeURIComponent([o.address, o.city].filter(Boolean).join(", "));
-  const items = (o.lines || []).map((l) => `<tr><td><b>${esc(l.sku)}</b>${l.bin ? `<br><span class="muted">Bin ${esc(l.bin)}</span>` : ""}</td><td>${esc(l.title)}</td><td>${esc(l.qty)}</td></tr>`).join("");
+  const isHf = state.me && state.me.role !== "warehouse";
+  const canSwap = isHf && ["oos", "damaged", "issue", "new", "accepted", "ready"].includes(o.status);
+  const items = (o.lines || []).map((l) => `<tr><td><b>${esc(l.sku)}</b>${l.replaced ? ' <span class="chip chg">changed</span>' : ""}${l.bin ? `<br><span class="muted">Bin ${esc(l.bin)}</span>` : ""}</td><td>${esc(l.title)}</td><td>${esc(l.qty)}</td>
+    ${canSwap ? `<td><button class="btn small${EXC.includes(o.status) ? " primary" : ""}" data-alt="${esc(l.line_no)}">Suggest alternative</button></td>` : ""}</tr>`).join("");
+  const lastNote = EXC.includes(o.status) ? (o.events || []).filter((e) => e.kind === "status" && e.to === o.status).pop() : null;
+  const shopEdits = (o.shopify_edits || []).map((x) => `<li>${esc(x.status === "pending" ? "Waiting" : x.status === "done" ? "Done" : x.status === "failed" ? "Failed" : x.status)}: ${esc(x.result || "queued")}</li>`).join("");
   const events = await Promise.all((o.events || []).slice().reverse().map(async (e) => {
     const photo = e.photo ? await api.photoUrl(e.photo) : null;
     const what = e.kind === "status" ? `<b>${esc(e.from ? LABEL[e.from] + " → " : "")}${esc(LABEL[e.to] || e.to)}</b>` : e.kind === "awb" ? "<b>AWB</b>" : "";
@@ -134,7 +148,9 @@ async function openOrder(key, refresh) {
     <div class="section"><h4>Status</h4>
       ${due ? `<p class="${isOverdue(o) ? "chip over" : "muted"}" style="display:inline-block">${esc(due)}</p>` : ""}
       <div class="actions">${next ? `<button class="btn primary" data-set="${next[0]}">${next[1]}</button>` : ""}${backBtn}${exceptionBtns}</div></div>
-    <div class="section"><h4>Items</h4><table class="items"><tr><th>Warehouse SKU</th><th>Item</th><th>Qty</th></tr>${items}</table>
+    ${lastNote ? `<div class="section"><h4>Warehouse note</h4><div class="note-box"><b>${esc(LABEL[o.status])}</b> · ${esc(lastNote.by || "")}: ${esc(lastNote.body || "")}</div></div>` : ""}
+    <div class="section"><h4>Items</h4><table class="items"><tr><th>Warehouse SKU</th><th>Item</th><th>Qty</th>${canSwap ? "<th></th>" : ""}</tr>${items}</table>
+      ${isHf && shopEdits ? `<p class="small"><b>Shopify order edits</b></p><ul class="small">${shopEdits}</ul>` : ""}
       <p class="muted">${o.weight_kg ? "About " + esc(o.weight_kg) + " kg" : ""}${o.route === "heavy" ? " · Over 120 kg: Handpicked arranges transport" : ""}</p></div>
     <div class="section"><h4>Customer</h4><dl class="kv">
       <dt>Name</dt><dd>${esc(o.customer_name)}</dd>
@@ -156,6 +172,7 @@ async function openOrder(key, refresh) {
 
   $("#dBody").querySelectorAll("[data-set]").forEach((b) => b.onclick = () => changeStatus(o, b.dataset.set));
   $("#dBody").querySelectorAll("[data-exc]").forEach((b) => b.onclick = () => exception(o, b.dataset.exc));
+  $("#dBody").querySelectorAll("[data-alt]").forEach((b) => b.onclick = () => suggestAlternative(o, Number(b.dataset.alt)));
   $("#printSlip").onclick = () => printSlip(o);
   const awb = $("#awbForm");
   if (awb) awb.onsubmit = async (ev) => { ev.preventDefault(); await act(() => api.setAwb(o.order_key, $("#awbInput").value), "AWB saved"); };
@@ -184,6 +201,40 @@ function exception(o, s) {
   dlg.showModal();
 }
 
+// Handpicked only: replace an item (usually out of stock) and send the order back to the warehouse as New
+async function suggestAlternative(o, lineNo) {
+  const line = (o.lines || []).find((l) => Number(l.line_no) === lineNo);
+  if (!line) return;
+  const dlg = $("#altDlg");
+  let picked = null;
+  $("#altTitle").textContent = `${o.order_name}: suggest an alternative`;
+  $("#altWas").textContent = `Now: ${line.sku} × ${line.qty} (${line.title})`;
+  $("#altSearch").value = ""; $("#altNote").value = ""; $("#altOk").disabled = true;
+  const show = async (q) => {
+    $("#altList").innerHTML = '<p class="muted">Looking for stock at Al Sharqi…</p>';
+    let list = [];
+    try { list = await api.alternatives(o.order_key, lineNo, q); } catch (e) { $("#altList").innerHTML = `<p class="msg">${esc(errMsg(e))}</p>`; return; }
+    picked = null; $("#altOk").disabled = true;
+    $("#altList").innerHTML = list.length ? list.map((a, i) => `<label class="alt">
+        <input type="radio" name="alt" value="${i}">
+        <span><b>${esc(a.warehouse_sku)}</b> · ${esc(a.title || a.item_sku)}<br><span class="why">${esc(a.reason)}${a.bin ? " · Bin " + esc(a.bin) : ""}${a.price ? " · AED " + esc(Math.round(a.price)) : ""}</span></span>
+        <span class="stk">${esc(Math.round(a.stock))} in stock</span></label>`).join("")
+      : '<p class="muted">Nothing in stock matches. Try searching for another SKU or name.</p>';
+    $("#altList").querySelectorAll("input[name=alt]").forEach((r) => r.onchange = () => { picked = list[Number(r.value)]; $("#altOk").disabled = false; });
+  };
+  $("#altGo").onclick = () => show($("#altSearch").value.trim());
+  $("#altSearch").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); show($("#altSearch").value.trim()); } };
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok" || !picked) return;
+    const note = $("#altNote").value.trim();
+    if (!note) { toast("Please add a note, for example that the customer agreed."); return; }
+    await act(() => api.swap(o.order_key, lineNo, picked.item_sku, picked.warehouse_sku, note),
+      `${o.order_name}: replaced with ${picked.warehouse_sku}, sent back to the warehouse as New`);
+  };
+  dlg.showModal();
+  show("");
+}
+
 function printSlip(o) {
   const rows = (o.lines || []).map((l) => `<tr><td class="big">${esc(l.sku)}</td><td>${esc(l.title)}</td><td class="big">${esc(l.qty)}</td><td>${esc(l.bin || "")}</td><td></td></tr>`).join("");
   $("#printArea").innerHTML = `<div class="slip">
@@ -198,7 +249,12 @@ function printSlip(o) {
 
 // ---------------------------------------------------------------- start-up and events
 async function start() {
-  if (DEMO) { $("#demoTag").hidden = false; return enter({ name: "Demo user", role: "warehouse", company: "Al Sharqi" }); }
+  if (DEMO) {
+    $("#demoTag").hidden = false;
+    $("#demoTag").textContent = DEMO_ROLE === "warehouse" ? "DEMO · warehouse" : "DEMO · Handpicked";
+    return enter(DEMO_ROLE === "warehouse" ? { name: "Demo warehouse", role: "warehouse", company: "Al Sharqi" }
+                                           : { name: "Demo Handpicked", role: "hf_admin", company: "Handpicked Furniture" });
+  }
   const { data } = await sb.auth.getSession();
   if (!data.session) return showLogin(LINK_TYPE ? "This link has expired. Use 'Forgot password?' to get a new one." : "");
   if (LINK_TYPE === "invite" || LINK_TYPE === "recovery") return showSetPassword(data.session.user.email);
@@ -270,30 +326,115 @@ start();
 function demoApi() {
   const now = Date.now(), h = 36e5;
   const iso = (ms) => new Date(ms).toISOString();
-  const today18 = (() => { const d = new Date(); d.setUTCHours(14, 0, 0, 0); return d.getTime(); })();
-  const mk = (n, o) => ({ order_key: "demo:" + n, order_name: n, channel: "shopify", order_type: "delivery", cod_amount: 0, comments: 0,
-    city: "Dubai", phone: "0500000000", address: "Villa 12, Street 4, Al Barsha", released_at: iso(now - 3 * h), due_at: iso(today18), events: [], ...o });
+  const at18 = (days) => { const d = new Date(now + days * 864e5); d.setUTCHours(14, 0, 0, 0); return d.toISOString(); };
+  const dueNext = now > Date.parse(at18(0)) ? at18(1) : at18(0);   // like the real rule: after 6 pm the due time is tomorrow
+  const who = DEMO_ROLE === "warehouse" ? { by: "Demo warehouse", company: "Al Sharqi" } : { by: "Demo Handpicked", company: "Handpicked Furniture" };
+  // sample rugs: [warehouse SKU, title, kg, bin]
+  const R = {
+    sg23: ["HF1370GG2030", "Simplicity Grey 200x300", 10.8, "I3-00-003"], gy23: ["HF1370GY2030", "Greg Grey/Gold 200x300", 10.8, "UP-FL-DK7"],
+    gl23: ["HF1370GL2030", "Lamit Grey/Azure Blue 200x300", 10.8, ""], sn23: ["S11140WC2030", "Snow White 200x300", 10.8, "UP-FL-DK6"],
+    sn815: ["E11140WC815", "Snow 80x150", 2.2, "I5-00-002"], pai2535: ["JT1WT2535C", "Pai White 250x350", 17.5, "UP-FL-DK11"],
+    jf23: ["HFJF4CBK2030R", "Jute Flat Black 200x300", 14, ""], als34: ["ALS1000BB3040", "Alisa Brown 300x400", 21.6, ""],
+    boho: ["HF2130CG1522", "Boho Cream Grey 150x220", 6.5, "I9-01-002"], eli23: ["E610ABkGo2030", "Eli Black Gold 200x300", 10.8, ""],
+    ser1523: ["S11140G1523R", "Serenity Grey 150x230", 6.2, "I4-00-001"], leno1523: ["11140CLB1523", "Leno Beige White 150x230", 6.2, ""],
+    rod23: ["2130CBk2030", "Rodos Cream Black 200x300", 10.8, ""], thermi815: ["HFJT1BG815", "Thermi Braided Beige 80x150", 3.1, "I9-01-001"],
+    vyron23: ["HF1557CP2030", "Vyron Cream Multi 200x300", 10.8, ""], pluto1030: ["1370GGr1030", "Pluto Runner 100x300", 4.6, ""],
+    marble1523: ["11235GG1523", "Marble Grey 150x230", 6.2, ""], mek23: ["WS1WBk2030R", "Meknes Wool White Black 200x300", 16, ""],
+    round15: ["HFJT23Bk15", "Anatoli Black Round 150", 4.2, "I6-00-002"], greg1523: ["HF1370GY1523", "Greg Grey/Gold 150x230", 6.2, ""],
+  };
+  const L = (k, qty = 1) => ({ sku: R[k][0], item_sku: R[k][0], title: R[k][1], qty, weight_kg: R[k][2], bin: R[k][3] || null });
+  const names = ["Sara K.", "Omar A.", "Rema T.", "Priya M.", "John D.", "Fatima R.", "Ali H.", "Nadia S.", "Mark P.", "Aisha B.", "Rahul V.", "Layla N.",
+    "Chris W.", "Huda M.", "Arjun P.", "Mariam S.", "Tom B.", "Noor F.", "Daniel K.", "Zainab R.", "Kevin L.", "Hessa A.", "Anna M.", "Yusuf T.", "Meera J.", "Sam O."];
+  const cities = ["Dubai", "Dubai", "Abu Dhabi", "Sharjah", "Dubai", "Ajman", "Dubai", "Ras Al Khaimah", "Dubai", "Al Ain"];
+  let n = 0;
+  const mk = (name, status, lines, o = {}) => {
+    const i = n++;
+    const kg = Math.round(lines.reduce((a, l) => a + l.weight_kg * l.qty, 0) * 10) / 10;
+    return { order_key: "demo:" + name, order_name: name, channel: "shopify", order_type: "delivery", status, cod_amount: 0, comments: 0,
+      customer_name: names[i % names.length], city: cities[i % cities.length], phone: "05" + String(10000000 + i * 7919).slice(0, 8),
+      address: `Villa ${10 + i}, Street ${(i % 9) + 1}`, released_at: iso(now - (i % 6 + 1) * h), due_at: dueNext, weight_kg: kg,
+      route: kg > 120 ? "heavy" : "courier", lines, events: [], ...o };
+  };
+  const HT = { channel: "home_trial", order_type: "home_trial" };
+  const DN = { channel: "danube" };
   const orders = [
-    mk("#1031", { status: "new", customer_name: "Sara K.", cod_amount: 1250, weight_kg: 10.8, lines: [{ sku: "HF1370GG2030", title: "Simplicity Grey 200x300", qty: 1, bin: "I3-00-003" }] }),
-    mk("HT-261130-02", { channel: "home_trial", order_type: "home_trial", status: "new", customer_name: "Omar A.", city: "Abu Dhabi",
-      lines: [{ sku: "S11140WC2030", title: "Snow White 200x300", qty: 1 }, { sku: "E11140WC815", title: "Snow 80x150", qty: 1 }, { sku: "JT1WT2535C", title: "Pai White 250x350", qty: 1 }] }),
-    mk("BB-S1-30000731002", { channel: "danube", status: "accepted", customer_name: "Rema T.", weight_kg: 2.2, lines: [{ sku: "E11140WC815", title: "Snow 80x150", qty: 1 }] }),
-    mk("#1029", { status: "ready", customer_name: "Priya M.", awb_number: "ELT12345678", cod_amount: 640, due_at: iso(now - 2 * h), lines: [{ sku: "HFJF4CBK2030R", title: "Jute Flat 200x300", qty: 1 }], comments: 1 }),
-    mk("#1027", { status: "dispatched", customer_name: "John D.", awb_number: "ELT12345601", lines: [{ sku: "ALS1000BB3040", title: "Alisa 300x400", qty: 1 }] }),
-    mk("#1025", { status: "delivered", customer_name: "Fatima R.", lines: [{ sku: "HF2130CG1522", title: "Boho Cream Grey 150x220", qty: 1 }] }),
-    mk("#1030", { status: "oos", customer_name: "Ali H.", lines: [{ sku: "E610ABkGo2030", title: "Eli Black Gold 200x300", qty: 1 }], comments: 1 }),
-    mk("HT-261129-01", { channel: "home_trial", order_type: "home_trial", status: "dispatched", customer_name: "Nadia S.", lines: [{ sku: "HF1370GY2030", title: "Greg 200x300", qty: 1 }] }),
-    mk("#1028", { status: "damaged", customer_name: "Mark P.", lines: [{ sku: "S11140G1523R", title: "Serenity Grey 150x230", qty: 1 }] }),
+    // New
+    mk("#1041", "new", [L("sg23")], { cod_amount: 1250 }),
+    mk("#1042", "new", [L("boho"), L("sn815", 2)], { cod_amount: 980 }),
+    mk("HT-261201-01", "new", [L("sn23"), L("sn815"), L("pai2535")], HT),
+    mk("BB-S1-30000731044", "new", [L("leno1523")], DN),
+    mk("#1043", "new", [L("als34", 6)], { cod_amount: 0, due_at: at18(1) }),          // over 120 kg: our transport
+    mk("#1044", "new", [L("thermi815")], { due_at: iso(now - 1.5 * h) }),             // overdue
+    mk("HT-261201-02", "new", [L("round15"), L("gy23")], { ...HT, due_at: at18(1) }),
+    // Accepted
+    mk("#1037", "accepted", [L("jf23")], { cod_amount: 640 }),
+    mk("BB-S1-30000731002", "accepted", [L("sn815")], DN),
+    mk("#1038", "accepted", [L("rod23"), L("greg1523")], { cod_amount: 2150, due_at: iso(now - 0.5 * h) }),
+    mk("HT-261130-03", "accepted", [L("vyron23"), L("marble1523")], HT),
+    // Ready
+    mk("#1033", "ready", [L("ser1523")], { awb_number: "ELT12345678", cod_amount: 520 }),
+    mk("#1034", "ready", [L("pluto1030", 2)], { awb_number: "ELT12345679" }),
+    mk("HT-261130-01", "ready", [L("gl23")], HT),
+    mk("BB-S1-30000730990", "ready", [L("boho")], { ...DN, awb_number: "ELT12345680", due_at: iso(now - 2 * h) }),
+    // Dispatched
+    mk("#1027", "dispatched", [L("als34")], { awb_number: "ELT12345601" }),
+    mk("#1029", "dispatched", [L("mek23")], { awb_number: "ELT12345602", cod_amount: 1890 }),
+    mk("HT-261129-01", "dispatched", [L("gy23"), L("sg23")], HT),
+    mk("BB-S1-30000730950", "dispatched", [L("leno1523")], { ...DN, awb_number: "ELT12345603" }),
+    // Delivered
+    mk("#1025", "delivered", [L("boho")], { awb_number: "ELT12345550" }),
+    mk("#1026", "delivered", [L("sn23")], { awb_number: "ELT12345551", cod_amount: 1100 }),
+    mk("HT-261128-02", "delivered", [L("vyron23")], HT),
+    // Exceptions (with the warehouse note)
+    mk("#1030", "oos", [L("eli23")], { comments: 1 }),
+    mk("#1039", "oos", [L("sg23"), L("sn815")], { cod_amount: 1490 }),
+    mk("BB-S1-30000731010", "oos", [L("marble1523")], DN),
+    mk("#1028", "damaged", [L("ser1523")]),
+    mk("#1035", "issue", [L("jf23")], { cod_amount: 640 }),
+    mk("HT-261127-01", "returned", [L("pai2535"), L("round15")], HT),
+  ];
+  const notes = { "#1030": "Bin is empty, none of this label found", "#1039": "Simplicity Grey 200x300 not on the shelf; Snow 80x150 is fine",
+    "BB-S1-30000731010": "Last piece has a stain in the corner, cannot send", "#1028": "Corner torn during picking, photo with Santhosh",
+    "#1035": "Customer phone switched off, address unclear", "HT-261127-01": "Customer kept none; both rugs back, clean" };
+  orders.forEach((o) => {
+    o.events.push({ at: o.released_at, by: "HF system", company: "Handpicked Furniture", kind: "status", to: "new", body: "Sent to the warehouse" });
+    if (notes[o.order_name]) o.events.push({ at: iso(now - 0.7 * h), by: "Santhosh Adhikari", company: "Al Sharqi", kind: "status", from: "new", to: o.status, body: notes[o.order_name] });
+    if (o.comments) o.events.push({ at: iso(now - 0.4 * h), by: "Handpicked", company: "Handpicked Furniture", kind: "comment", body: "Checking with the customer now." });
+    o.lines.forEach((l, i) => { l.line_no = i + 1; });
+  });
+  // alternatives offered for a swapped line (demo)
+  const ALT = [
+    { pick: "gy23", reason: "Same design and size, another colour", stock: 40 }, { pick: "gl23", reason: "Same design and size, another colour", stock: 46 },
+    { pick: "greg1523", reason: "Same rug, another size", stock: 21 }, { pick: "sn23", reason: "Search result", stock: 26 },
+    { pick: "rod23", reason: "Search result", stock: 22 }, { pick: "vyron23", reason: "Search result", stock: 27 },
   ];
   const find = (k) => orders.find((o) => o.order_key === k);
-  const ev = (o, e) => { o.events.push({ at: new Date().toISOString(), by: "Demo user", company: "Al Sharqi", ...e }); };
+  const ev = (o, e) => { o.events.push({ at: new Date().toISOString(), ...who, ...e }); };
   return {
-    async me() { return { name: "Demo user", role: "warehouse" }; },
+    async me() { return { name: who.by, role: DEMO_ROLE }; },
     async board() { return orders.map((o) => ({ ...o })); },
     async order(k) { return { ...find(k) }; },
-    async setStatus(k, s, note) { const o = find(k); ev(o, { kind: "status", from: o.status, to: s, body: note }); o.status = s; },
+    async setStatus(k, s, note) {
+      const o = find(k);
+      if (s === "new" && DEMO_ROLE === "warehouse") throw new Error("only Handpicked can move an order back to New");
+      ev(o, { kind: "status", from: o.status, to: s, body: note }); o.status = s;
+    },
     async comment(k, text) { const o = find(k); ev(o, { kind: "comment", body: text }); o.comments++; },
     async setAwb(k, awb) { const o = find(k); o.awb_number = awb; ev(o, { kind: "awb", body: "AWB " + awb }); },
+    async alternatives(k, line, q) {
+      const cur = find(k).lines.find((l) => l.line_no === line);
+      const list = ALT.filter((a) => R[a.pick][0] !== cur.sku)
+        .filter((a) => !q || (R[a.pick][0] + " " + R[a.pick][1]).toLowerCase().includes(q.toLowerCase()) || a.reason !== "Search result");
+      return list.map((a) => ({ item_sku: R[a.pick][0], warehouse_sku: R[a.pick][0], title: R[a.pick][1], stock: a.stock, bin: R[a.pick][3] || null, reason: a.reason, _k: a.pick }));
+    },
+    async swap(k, line, itemSku, label, note) {
+      const o = find(k); const l = o.lines.find((x) => x.line_no === line);
+      const key = Object.keys(R).find((x) => R[x][0] === itemSku);
+      ev(o, { kind: "swap", to: "new", body: `Replaced ${l.sku} (${l.title}) with ${label} (${R[key][1]}). ${note}` });
+      Object.assign(l, L(key, l.qty), { line_no: line, replaced: true });
+      o.status = "new"; o.due_at = dueNext;
+      if (o.channel === "shopify") o.shopify_edits = [{ status: "pending", result: "demo: Shopify order would be edited (customer not notified)" }];
+    },
     async upload() { return null; },
     async photoUrl() { return null; },
   };

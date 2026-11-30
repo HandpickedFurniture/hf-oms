@@ -132,6 +132,16 @@ dialog::backdrop { background: rgba(15,22,34,.45); }
 dialog h3 { margin-top: 0; }
 #noteForm { display: grid; gap: 12px; }
 
+#altDlg { width: min(620px, calc(100% - 24px)); }
+#altForm { display: grid; gap: 10px; }
+.alt-list { display: grid; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.alt { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+.alt:has(input:checked) { border-color: var(--focus); background: #EEF4FF; }
+.alt .why { font-size: 11px; color: var(--muted); }
+.alt .stk { font-weight: 700; white-space: nowrap; }
+.small { font-size: 12px; }
+.chip.chg { background: #FFF3CC; color: #6B4E00; font-weight: 600; }
+.note-box { background: #F6F8FB; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #17202E; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 30; max-width: calc(100% - 32px); }
 .print-area { display: none; }
 

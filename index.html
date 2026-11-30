@@ -91,6 +91,22 @@
     </form>
   </dialog>
 
+  <!-- Handpicked: replace an out-of-stock item -->
+  <dialog id="altDlg">
+    <form method="dialog" id="altForm">
+      <h3 id="altTitle">Suggest an alternative</h3>
+      <p id="altWas" class="muted"></p>
+      <div class="row"><input id="altSearch" type="search" placeholder="Search another SKU, name or warehouse label"><button class="btn" type="button" id="altGo">Search</button></div>
+      <div id="altList" class="alt-list" role="radiogroup" aria-label="Alternatives"></div>
+      <label>Note for the history (required) <textarea id="altNote" rows="2" placeholder="e.g. Customer agreed to Greg Grey Gold by WhatsApp"></textarea></label>
+      <p class="muted small">The order goes back to the warehouse as New with a new due time, Al Sharqi gets a REVISED email, and Shopify orders are edited too (Danube is changed here only).</p>
+      <div class="row end">
+        <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" value="ok" id="altOk" disabled>Replace and send back</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="printArea" class="print-area"></div>
 
