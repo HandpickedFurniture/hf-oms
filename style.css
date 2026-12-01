@@ -145,6 +145,46 @@ dialog h3 { margin-top: 0; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #17202E; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 30; max-width: calc(100% - 32px); }
 .print-area { display: none; }
 
+/* deliveries dashboard */
+.orders-only.off { display: none !important; }
+.deliveries { padding: 12px 16px 32px; display: grid; gap: 14px; max-width: 1400px; margin: 0 auto; grid-template-columns: minmax(0, 1fr); }
+.dl-pad { padding: 16px; }
+.dl-bar { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.dl-bar.bad { border-color: var(--oos); background: var(--oos-t); }
+.dl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.dl-tile { display: grid; gap: 2px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-top: 5px solid var(--bar, var(--brand)); border-radius: 10px; padding: 10px 12px; cursor: pointer; color: inherit; }
+.dl-tile .n { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dl-tile.bad { --bar: var(--oos); background: var(--oos-t); }
+.dl-tile.bad.calm { --bar: var(--delivered); background: var(--delivered-t); }
+.dl-tile.on { outline: 2px solid var(--focus); }
+.dl-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.dl-check { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; }
+.dl-check .h { display: flex; justify-content: space-between; gap: 8px; }
+.dl-check .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dl-check .v small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.dl-check .meter { height: 6px; background: #E8ECF3; border-radius: 99px; overflow: hidden; }
+.dl-check .meter i { display: block; height: 100%; background: var(--brand); }
+.dl-check.bad { border-color: var(--oos); background: var(--oos-t); } .dl-check.bad .meter i { background: var(--oos); }
+.dl-check.good .meter i { background: var(--delivered); }
+.dl-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.dl-box h3 { margin: 0 0 8px; font-size: 16px; }
+.dl-box h3 .count { font-size: 12px; background: #EEF1F6; border-radius: 99px; padding: 1px 9px; }
+.dl-box h4 { margin: 12px 0 4px; font-size: 13px; }
+.dl-scroll { overflow-x: auto; }
+.dl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dl-table th, .dl-table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.dl-table th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+.dl-table tr.bad td { background: var(--oos-t); } .dl-table tr.bad td:first-child { box-shadow: inset 4px 0 0 var(--oos); }
+.dl-table tr.warn td { background: var(--ready-t); } .dl-table tr.warn td:first-child { box-shadow: inset 4px 0 0 var(--ready); }
+.dl-table tr[data-awb] { cursor: pointer; }
+.dl-table.num td { font-variant-numeric: tabular-nums; }
+.dl-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.dl-chips button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.dl-chips button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.dl-msg { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+.dl-msg summary { cursor: pointer; }
+.dl-msg pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; background: #F6F8FB; border-radius: 8px; padding: 10px; }
+
 /* phone: one status at a time */
 @media (max-width: 760px) {
   .topbar { padding: 10px 12px; }
@@ -157,6 +197,7 @@ dialog h3 { margin-top: 0; }
   .col.show { display: flex; }
   .sep { display: none; }
   .kv { grid-template-columns: 96px 1fr; }
+  .deliveries { padding: 10px 12px 24px; }
 }
 
 /* printing the pick slip */

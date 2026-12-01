@@ -2,6 +2,7 @@
 // the fn_oms_* functions, which check that the signed-in person is an active HF OMS user.
 // ?demo=1 runs with sample orders and no sign-in (nothing is saved).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
+import { createDeliveries, demoDeliveries } from "./deliveries.js?v=3";
 
 const SUPABASE_URL = "https://jrevqijbzzwdcwxcnwfa.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I4J8srUWlXVnkI-9qGpPQg_XblXWZ8r"; // publishable key: safe in the browser
@@ -22,10 +23,10 @@ const CHANNEL = { shopify: "Website", danube: "Danube", whatsapp: "WhatsApp", ho
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const state = { me: null, orders: [], type: "all", q: "", overdueOnly: false, tab: "new", open: null, timer: null };
+const state = { me: null, orders: [], type: "all", q: "", overdueOnly: false, tab: "new", open: null, timer: null, view: "orders" };
 
 // ---------------------------------------------------------------- data layer
-const api = DEMO ? demoApi() : {
+const api = DEMO ? { ...demoApi(), ...demoDeliveries() } : {
   async me() { const { data, error } = await sb.rpc("fn_oms_me"); if (error) throw error; return data; },
   async board() { const { data, error } = await sb.rpc("fn_oms_board", { p_days: 14 }); if (error) throw error; return data || []; },
   async order(key) { const { data, error } = await sb.rpc("fn_oms_order", { p_key: key }); if (error) throw error; return data; },
@@ -49,6 +50,8 @@ const api = DEMO ? demoApi() : {
     if (error) throw error; return path;
   },
   async photoUrl(path) { const { data } = await sb.storage.from("hf-oms").createSignedUrl(path, 3600); return data?.signedUrl; },
+  async deliveries() { const { data, error } = await sb.rpc("fn_oms_delivery_dashboard", { p_days: 14 }); if (error) throw error; return data; },
+  async deliveryMessage(id, action) { const { error } = await sb.rpc("fn_oms_delivery_message", { p_id: id, p_action: action }); if (error) throw error; },
 };
 
 async function shrink(file, max = 1600) {
@@ -117,6 +120,23 @@ async function load(quiet) {
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     if (state.open) await openOrder(state.open, true);
   } catch (e) { if (!quiet) toast("Could not load orders: " + errMsg(e)); }
+}
+
+// ---------------------------------------------------------------- deliveries dashboard (Handpicked only)
+const deliveries = createDeliveries({ api, esc, errMsg, toast, root: $("#deliveries"),
+  openDrawer(title, sub, html) { state.open = null; $("#dTitle").innerHTML = title; $("#dSub").textContent = sub; $("#dBody").innerHTML = html; $("#drawer").hidden = false; } });
+const refresh = (quiet) => (state.view === "deliveries" ? deliveries.load(quiet) : load(quiet));
+function setView(view) {
+  state.view = view === "deliveries" && state.me && state.me.role !== "warehouse" ? "deliveries" : "orders";
+  const d = state.view === "deliveries";
+  document.querySelectorAll("#viewSeg button").forEach((b) => b.classList.toggle("on", b.dataset.view === state.view));
+  document.querySelectorAll(".orders-only").forEach((el) => el.classList.toggle("off", d));
+  $("#deliveries").hidden = !d;
+  $("#drawer").hidden = true; state.open = null;
+  $("#search").placeholder = d ? "Search AWB, reference, customer" : "Search order, customer, SKU, AWB";
+  $("#search").value = ""; state.q = ""; deliveries.search("");
+  history.replaceState(null, "", location.pathname + location.search + (d ? "#deliveries" : ""));
+  refresh();
 }
 
 // ---------------------------------------------------------------- order detail
@@ -269,9 +289,10 @@ function enter(me) {
   state.me = me;
   $("#login").hidden = true; $("#app").hidden = false;
   $("#userBtn").textContent = `${me.name} · Sign out`;
-  load();
+  $("#viewSeg").hidden = me.role === "warehouse";
+  setView(location.hash === "#deliveries" ? "deliveries" : "orders");
   clearInterval(state.timer);
-  state.timer = setInterval(() => !document.hidden && load(true), 60000);
+  state.timer = setInterval(() => !document.hidden && refresh(true), 60000);
 }
 
 $("#loginForm").onsubmit = async (ev) => {
@@ -288,11 +309,12 @@ $("#forgotBtn").onclick = async () => {
   $("#loginMsg").textContent = error ? error.message : "If the email has an account, a reset link is on its way.";
 };
 $("#userBtn").onclick = async () => { if (DEMO) return toast("Demo mode"); await sb.auth.signOut(); location.reload(); };
-$("#refreshBtn").onclick = () => load();
-$("#search").oninput = (e) => { state.q = e.target.value; renderBoard(); };
+$("#refreshBtn").onclick = () => refresh();
+document.querySelectorAll("#viewSeg button").forEach((b) => b.onclick = () => setView(b.dataset.view));
+$("#search").oninput = (e) => { if (state.view === "deliveries") return deliveries.search(e.target.value); state.q = e.target.value; renderBoard(); };
 $("#overdueOnly").onchange = (e) => { state.overdueOnly = e.target.checked; renderBoard(); };
-document.querySelectorAll(".seg button").forEach((b) => b.onclick = () => {
-  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
+document.querySelectorAll("#typeSeg button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("#typeSeg button").forEach((x) => x.classList.toggle("on", x === b));
   state.type = b.dataset.type; renderBoard();
 });
 $("#tabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) { state.tab = b.dataset.tab; renderBoard(); } };
@@ -300,7 +322,7 @@ $("#board").onclick = (e) => { const c = e.target.closest(".card"); if (c) openO
 $("#closeDrawer").onclick = () => { $("#drawer").hidden = true; state.open = null; };
 $("#drawer").onclick = (e) => { if (e.target.id === "drawer") $("#closeDrawer").click(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden && !$("#noteDlg").open) $("#closeDrawer").click(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) load(true); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) refresh(true); });
 function showSetPassword(email) {
   $("#login").hidden = true; $("#app").hidden = true; $("#setpw").hidden = false;
   $("#setpwWho").textContent = email ? `Signed in as ${email}` : "";

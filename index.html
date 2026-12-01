@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <!-- sign in -->
@@ -44,24 +44,29 @@
     <header class="topbar">
       <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>HF OMS</span><span id="demoTag" class="tag demo" hidden>DEMO</span></div>
       <div class="tools">
+        <div id="viewSeg" class="seg" role="group" aria-label="View" hidden>
+          <button data-view="orders" class="on">Orders</button>
+          <button data-view="deliveries">Deliveries</button>
+        </div>
         <input id="search" type="search" placeholder="Search order, customer, SKU, AWB" aria-label="Search">
-        <div class="seg" role="group" aria-label="Order type">
+        <div id="typeSeg" class="seg orders-only" role="group" aria-label="Order type">
           <button data-type="all" class="on">All</button>
           <button data-type="delivery">Delivery</button>
           <button data-type="home_trial">Home trial</button>
         </div>
-        <label class="chk"><input id="overdueOnly" type="checkbox"> Overdue only</label>
+        <label class="chk orders-only"><input id="overdueOnly" type="checkbox"> Overdue only</label>
         <button id="refreshBtn" class="btn small" title="Refresh">Refresh</button>
         <button id="userBtn" class="btn small ghost"></button>
       </div>
     </header>
-    <div class="legend" aria-label="Legend">
+    <div class="legend orders-only" aria-label="Legend">
       <span><i class="lg solid"></i>Delivery</span>
       <span><i class="lg dashed"></i>Home trial</span>
       <span id="updated" class="muted"></span>
     </div>
-    <nav id="tabs" class="tabs" aria-label="Status"></nav>
-    <main id="board" class="board"></main>
+    <nav id="tabs" class="tabs orders-only" aria-label="Status"></nav>
+    <main id="board" class="board orders-only"></main>
+    <main id="deliveries" class="deliveries" hidden></main>
   </section>
 
   <!-- order detail -->
@@ -110,6 +115,6 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="printArea" class="print-area"></div>
 
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
