@@ -185,6 +185,16 @@ dialog h3 { margin-top: 0; }
 .dl-msg summary { cursor: pointer; }
 .dl-msg pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; background: #F6F8FB; border-radius: 8px; padding: 10px; }
 
+/* time slots and customer edits */
+input[type=date], input[type=time] { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; color: var(--ink); }
+.row.wrap { flex-wrap: wrap; }
+.slot-form, #custForm { display: grid; gap: 8px; }
+.slot-form label, #custForm label { display: grid; gap: 3px; font-weight: 600; font-size: 12px; }
+#custForm label.chk { display: flex; font-weight: 400; }
+.slot-form .btn, #custForm .btn { justify-self: start; }
+.edit-cust summary { display: inline-block; list-style: none; margin-bottom: 8px; }
+.dl-pages { margin-bottom: 0; }
+
 /* phone: one status at a time */
 @media (max-width: 760px) {
   .topbar { padding: 10px 12px; }

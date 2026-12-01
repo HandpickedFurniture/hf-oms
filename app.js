@@ -2,7 +2,7 @@
 // the fn_oms_* functions, which check that the signed-in person is an active HF OMS user.
 // ?demo=1 runs with sample orders and no sign-in (nothing is saved).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
-import { createDeliveries, demoDeliveries } from "./deliveries.js?v=3";
+import { createDeliveries, demoDeliveries, slotText, slotFormHtml, wireSlotForm, slotSaved } from "./deliveries.js?v=4";
 
 const SUPABASE_URL = "https://jrevqijbzzwdcwxcnwfa.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I4J8srUWlXVnkI-9qGpPQg_XblXWZ8r"; // publishable key: safe in the browser
@@ -26,7 +26,10 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const state = { me: null, orders: [], type: "all", q: "", overdueOnly: false, tab: "new", open: null, timer: null, view: "orders" };
 
 // ---------------------------------------------------------------- data layer
-const api = DEMO ? { ...demoApi(), ...demoDeliveries() } : {
+const api = DEMO ? (() => {   // time slots are saved on an order (key) or on a shipment (AWB)
+  const o = demoApi(), d = demoDeliveries();
+  return { ...o, ...d, setSlot: (key, awb, v) => (key ? o.setSlot(key, awb, v) : d.setSlot(key, awb, v)) };
+})() : {
   async me() { const { data, error } = await sb.rpc("fn_oms_me"); if (error) throw error; return data; },
   async board() { const { data, error } = await sb.rpc("fn_oms_board", { p_days: 14 }); if (error) throw error; return data || []; },
   async order(key) { const { data, error } = await sb.rpc("fn_oms_order", { p_key: key }); if (error) throw error; return data; },
@@ -50,6 +53,15 @@ const api = DEMO ? { ...demoApi(), ...demoDeliveries() } : {
     if (error) throw error; return path;
   },
   async photoUrl(path) { const { data } = await sb.storage.from("hf-oms").createSignedUrl(path, 3600); return data?.signedUrl; },
+  async setSlot(key, awb, v) {
+    const { data, error } = await sb.rpc("fn_oms_set_slot", { p_key: key, p_awb: awb, p_date: v?.date || null, p_from: v?.from || null, p_to: v?.to || null, p_note: v?.note || null });
+    if (error) throw error; return data;
+  },
+  async setCustomer(key, c, tellElite) {
+    const { data, error } = await sb.rpc("fn_oms_set_customer", { p_key: key, p_name: c.name, p_phone: c.phone, p_address: c.address, p_city: c.city, p_tell_elite: tellElite });
+    if (error) throw error; return data;
+  },
+  async setOwner(awb, owner) { const { error } = await sb.rpc("fn_oms_set_owner", { p_awb: awb, p_owner: owner }); if (error) throw error; },
   async deliveries() { const { data, error } = await sb.rpc("fn_oms_delivery_dashboard", { p_days: 14 }); if (error) throw error; return data; },
   async deliveryMessage(id, action) { const { error } = await sb.rpc("fn_oms_delivery_message", { p_id: id, p_action: action }); if (error) throw error; },
 };
@@ -96,6 +108,7 @@ function cardHtml(o) {
       <span class="chips">${o.order_type === "home_trial" ? '<span class="chip ht">Home trial</span>' : `<span class="chip">${esc(CHANNEL[o.channel] || o.channel)}</span>`}
       ${o.order_type === "delivery" ? `<span class="chip cod">${esc(codText(o))}</span>` : ""}</span></div>
     <div>${esc(o.customer_name)}${o.city ? ` · ${esc(o.city)}` : ""}</div>
+    ${o.slot ? `<div><span class="chip ht">Slot ${esc(slotText(o.slot))}</span></div>` : ""}
     <ul class="lines">${lines}</ul>
     <div class="meta"><span>${due ? (isOverdue(o) ? `<span class="chip over">${esc(due)}</span>` : esc(due)) : esc(LABEL[o.status] || "")}</span>
       <span>${o.awb_number ? "AWB " + esc(o.awb_number) + " · " : ""}${o.weight_kg ? esc(o.weight_kg) + " kg · " : ""}${o.comments ? o.comments + " comment" + (o.comments > 1 ? "s" : "") : "No comments"}</span></div>
@@ -124,7 +137,7 @@ async function load(quiet) {
 
 // ---------------------------------------------------------------- deliveries dashboard (Handpicked only)
 const deliveries = createDeliveries({ api, esc, errMsg, toast, root: $("#deliveries"),
-  openDrawer(title, sub, html) { state.open = null; $("#dTitle").innerHTML = title; $("#dSub").textContent = sub; $("#dBody").innerHTML = html; $("#drawer").hidden = false; } });
+  openDrawer(title, sub, html) { state.open = null; $("#dTitle").innerHTML = title; $("#dSub").textContent = sub; $("#dBody").innerHTML = html; $("#dBody").dataset.dirty = ""; $("#drawer").hidden = false; return $("#dBody"); } });
 const refresh = (quiet) => (state.view === "deliveries" ? deliveries.load(quiet) : load(quiet));
 function setView(view) {
   state.view = view === "deliveries" && state.me && state.me.role !== "warehouse" ? "deliveries" : "orders";
@@ -141,6 +154,9 @@ function setView(view) {
 
 // ---------------------------------------------------------------- order detail
 async function openOrder(key, refresh) {
+  // do not redraw over something the person is typing
+  if (refresh && $("#dBody").dataset.dirty === key) return;
+  $("#dBody").dataset.dirty = "";
   state.open = key;
   let o;
   try { o = await api.order(key); } catch (e) { toast(errMsg(e)); return; }
@@ -172,11 +188,20 @@ async function openOrder(key, refresh) {
     <div class="section"><h4>Items</h4><table class="items"><tr><th>Warehouse SKU</th><th>Item</th><th>Qty</th>${canSwap ? "<th></th>" : ""}</tr>${items}</table>
       ${isHf && shopEdits ? `<p class="small"><b>Shopify order edits</b></p><ul class="small">${shopEdits}</ul>` : ""}
       <p class="muted">${o.weight_kg ? "About " + esc(o.weight_kg) + " kg" : ""}${o.route === "heavy" ? " · Over 120 kg: Handpicked arranges transport" : ""}</p></div>
+    ${isHf || o.slot ? `<div class="section"><h4>Customer time slot</h4>${o.slot ? `<p><b>${esc(slotText(o.slot))}</b>${o.slot.note ? " · " + esc(o.slot.note) : ""}</p>` : ""}
+      ${isHf && !["delivered", "returned"].includes(o.status) ? slotFormHtml(o.slot, esc) : ""}</div>` : ""}
     <div class="section"><h4>Customer</h4><dl class="kv">
       <dt>Name</dt><dd>${esc(o.customer_name)}</dd>
       <dt>Phone</dt><dd>${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : "-"}</dd>
       <dt>Address</dt><dd>${esc(o.address)}${o.city ? ", " + esc(o.city) : ""}${mapQ ? ` · <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${mapQ}">Map</a>` : ""}</dd>
-      <dt>Payment</dt><dd>${o.order_type === "home_trial" ? "Home trial (no payment)" : esc(codText(o))}</dd></dl></div>
+      <dt>Payment</dt><dd>${o.order_type === "home_trial" ? "Home trial (no payment)" : esc(codText(o))}</dd></dl>
+      ${isHf ? `<details class="edit-cust"><summary class="btn small">Edit name, phone or address</summary>
+        <form id="custForm"><label>Name <input type="text" name="name" required value="${esc(o.customer_name)}"></label>
+          <label>Phone <input type="text" name="phone" required inputmode="tel" value="${esc(o.phone)}"></label>
+          <label>Address <input type="text" name="address" required value="${esc(o.address)}"></label>
+          <label>City <input type="text" name="city" required value="${esc(o.city)}"></label>
+          ${o.awb_number ? '<label class="chk"><input type="checkbox" name="tell" checked> Tell the Elite WhatsApp group (the AWB label still shows the old details)</label>' : ""}
+          <button class="btn primary">Save details</button></form></details>` : ""}</div>
     <div class="section"><h4>Air waybill</h4>
       ${o.awb_pdf_url ? `<p><a class="btn primary" target="_blank" rel="noopener" href="${esc(o.awb_pdf_url)}">Print AWB</a></p>` : ""}
       ${o.order_type === "home_trial" ? '<p class="muted">Our driver picks up home trials; no AWB needed.</p>' : `
@@ -194,6 +219,22 @@ async function openOrder(key, refresh) {
   $("#dBody").querySelectorAll("[data-exc]").forEach((b) => b.onclick = () => exception(o, b.dataset.exc));
   $("#dBody").querySelectorAll("[data-alt]").forEach((b) => b.onclick = () => suggestAlternative(o, Number(b.dataset.alt)));
   $("#printSlip").onclick = () => printSlip(o);
+  wireSlotForm($("#dBody"), async (v) => {
+    try { const res = await api.setSlot(o.order_key, o.awb_number || null, v); $("#dBody").dataset.dirty = ""; toast(slotSaved(res, v), 4000); await load(true); }
+    catch (e) { toast(errMsg(e), 4000); }
+  });
+  const cust = $("#custForm");
+  if (cust) cust.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const v = Object.fromEntries(new FormData(cust)), tell = v.tell === "on";
+    if (tell && !confirm("Save and send the new details to the Elite WhatsApp group?")) return;
+    try {
+      const res = await api.setCustomer(o.order_key, v, tell);
+      $("#dBody").dataset.dirty = "";
+      toast(res?.unchanged ? "Nothing changed" : res?.told_elite ? (res.live ? "Saved. The Elite group is being told." : "Saved. The Elite message is waiting for you to send it.") : "Saved", 4000);
+      await load(true);
+    } catch (e) { toast(errMsg(e), 4000); }
+  };
   const awb = $("#awbForm");
   if (awb) awb.onsubmit = async (ev) => { ev.preventDefault(); await act(() => api.setAwb(o.order_key, $("#awbInput").value), "AWB saved"); };
   $("#commentForm").onsubmit = async (ev) => {
@@ -205,7 +246,7 @@ async function openOrder(key, refresh) {
 }
 
 async function act(fn, ok) {
-  try { await fn(); toast(ok); await load(true); } catch (e) { toast(errMsg(e), 4000); }
+  try { await fn(); toast(ok); $("#dBody").dataset.dirty = ""; await load(true); } catch (e) { toast(errMsg(e), 4000); }
 }
 async function changeStatus(o, s) { await act(() => api.setStatus(o.order_key, s), `${o.order_name}: ${LABEL[s]}`); }
 function exception(o, s) {
@@ -319,7 +360,8 @@ document.querySelectorAll("#typeSeg button").forEach((b) => b.onclick = () => {
 });
 $("#tabs").onclick = (e) => { const b = e.target.closest("[data-tab]"); if (b) { state.tab = b.dataset.tab; renderBoard(); } };
 $("#board").onclick = (e) => { const c = e.target.closest(".card"); if (c) openOrder(c.dataset.key); };
-$("#closeDrawer").onclick = () => { $("#drawer").hidden = true; state.open = null; };
+$("#closeDrawer").onclick = () => { $("#drawer").hidden = true; state.open = null; $("#dBody").dataset.dirty = ""; };
+$("#dBody").addEventListener("input", () => { if (state.open) $("#dBody").dataset.dirty = state.open; });
 $("#drawer").onclick = (e) => { if (e.target.id === "drawer") $("#closeDrawer").click(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden && !$("#noteDlg").open) $("#closeDrawer").click(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) refresh(true); });
@@ -457,6 +499,8 @@ function demoApi() {
       o.status = "new"; o.due_at = dueNext;
       if (o.channel === "shopify") o.shopify_edits = [{ status: "pending", result: "demo: Shopify order would be edited (customer not notified)" }];
     },
+    async setSlot(k, awb, v) { const o = find(k); o.slot = v; ev(o, { kind: "comment", body: v ? "Customer time slot saved" : "Customer time slot removed" }); return { ok: true, told_elite: !!o.awb_number, live: true }; },
+    async setCustomer(k, c, tell) { const o = find(k); Object.assign(o, { customer_name: c.name, phone: c.phone, address: c.address, city: c.city }); ev(o, { kind: "comment", body: "Customer details changed" }); return { ok: true, told_elite: tell && !!o.awb_number, live: true }; },
     async upload() { return null; },
     async photoUrl() { return null; },
   };

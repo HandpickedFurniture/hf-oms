@@ -3,15 +3,45 @@
 
 const STAGE = { awaiting: "Waiting for pickup", picked: "With Elite", out: "Out for delivery", delivered: "Delivered", returned: "Returning", void: "Cancelled" };
 const KIND = {
-  not_collected: "Not collected", not_out: "Not out for delivery", not_delivered: "Not delivered on the due day", returned: "Being returned",
+  slot_missed: "Missed customer time slot", slot_at_risk: "Time slot soon, not out for delivery",
+  not_delivered: "Should have been delivered, still open", not_out: "Should be out for delivery, status does not show it",
+  not_collected: "Not collected", returned: "Being returned",
   not_booked: "No AWB booked", ht_not_dispatched: "Home trial not dispatched", ht_not_delivered: "Home trial not delivered",
 };
 const KIND_ORDER = Object.keys(KIND);
 const HT_LABEL = { new: "New", accepted: "Accepted", ready: "Ready", dispatched: "Dispatched", delivered: "Delivered",
   oos: "Out of stock", damaged: "Damaged", issue: "Issue", returned: "Returned" };
 
+// ---------------------------------------------------------------- customer time slot (used here and on order cards)
+const todayDubai = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+export const slotText = (s) => (s?.date ? `${new Date(s.date + "T12:00:00+04:00").toLocaleDateString("en-GB", { timeZone: "Asia/Dubai", weekday: "short", day: "2-digit", month: "short" })}, ${s.from} to ${s.to}` : "");
+export function slotFormHtml(slot, esc) {
+  return `<form class="slot-form">
+    <div class="row wrap"><label>Date <input type="date" name="date" required min="${todayDubai()}" value="${esc(slot?.date || "")}"></label>
+    <label>From <input type="time" name="from" required value="${esc(slot?.from || "")}"></label>
+    <label>To <input type="time" name="to" required value="${esc(slot?.to || "")}"></label></div>
+    <input type="text" name="note" maxlength="200" placeholder="Note for the courier (optional)" value="${esc(slot?.note || "")}">
+    <div class="row"><button class="btn primary">${slot ? "Change time slot" : "Save time slot"}</button>${slot ? '<button type="button" class="btn" data-slot-remove>Remove</button>' : ""}</div>
+    <p class="muted small">Saving tells the Elite WhatsApp group (once the order has an AWB). Follow-ups are sent if the slot is at risk or missed.</p></form>`;
+}
+export function wireSlotForm(box, save) {
+  const f = box.querySelector(".slot-form");
+  if (!f) return;
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(f));
+    if (v.to <= v.from) { alert("The end time must be later than the start time."); return; }
+    if (confirm(`Save ${slotText(v)} and tell the Elite WhatsApp group?`)) save(v);
+  };
+  const rm = f.querySelector("[data-slot-remove]");
+  if (rm) rm.onclick = () => { if (confirm("Remove the time slot? Elite is told if it was told before.")) save(null); };
+}
+export const slotSaved = (res, v) => (res?.unchanged ? "Nothing changed" : !v && !res?.told_elite ? "Time slot removed"
+  : res?.told_elite ? (res.live ? "Saved. The Elite group is being told." : "Saved. The Elite message is waiting for you to send it.")
+  : "Saved. The Elite group is told once the AWB exists.");
+
 export function createDeliveries({ api, esc, errMsg, toast, root, openDrawer }) {
-  const state = { data: null, filter: "open", q: "" };
+  const state = { data: null, filter: "open", q: "", page: "hf" };
   const TZ = "Asia/Dubai";
   const dayKey = (v) => (v ? new Date(v).toLocaleDateString("en-CA", { timeZone: TZ }) : "");
   const clock = (v) => new Date(v).toLocaleTimeString("en-GB", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
@@ -116,13 +146,50 @@ export function createDeliveries({ api, esc, errMsg, toast, root, openDrawer }) 
         return `<tr class="${bad ? "bad" : soon ? "warn" : ""}" data-awb="${esc(x.awb)}" tabindex="0">
           <td><b>${esc(x.awb)}</b><br><span class="muted">${esc(x.ref)}</span></td>
           <td>${esc(x.receiver)}<br><span class="muted">${esc(x.destination)}</span></td>
-          <td><span class="chip st ${stageClass(x.stage)} bg-bar">${esc(STAGE[x.stage] || x.stage)}</span>${soon ? ' <span class="chip">pickup due soon</span>' : ""}
+          <td><span class="chip st ${stageClass(x.stage)} bg-bar">${esc(STAGE[x.stage] || x.stage)}</span>${soon ? ' <span class="chip">pickup due soon</span>' : ""}${x.slot_date ? ` <span class="chip ht">Slot ${esc(slotText(slotOf(x)))}</span>` : ""}
             ${x.problem && !["delivered", "void"].includes(x.stage) ? `<br><span class="muted">${esc(x.problem)}</span>` : ""}</td>
           <td>${esc(when(x.booked_at))}</td>
           <td>${x.picked_at ? esc(when(x.picked_at)) : x.stage === "void" ? "–" : `<span class="muted">due ${esc(date(x.collect_day))}</span>`}</td>
           <td>${x.stage === "void" ? "–" : esc(date(x.deliver_day))}</td><td>${esc(when(x.delivered_at))}</td></tr>`;
       }).join("") || '<tr><td colspan="7" class="muted">No shipments here.</td></tr>'}</table></div></section>`;
   }
+  const slotOf = (x) => (x.slot_date ? { date: x.slot_date, from: x.slot_from, to: x.slot_to, note: x.slot_note } : null);
+  const why = (x) => (x.owner_override === "other" ? "Marked not ours" : x.owner === "other" ? "Another client" : "Contents not matched");
+  const unmatched = () => (state.data.others || []).filter((x) => !x.owner_override && x.owner !== "other" && !/void|cancel/i.test(x.status || ""));
+
+  function pages() {
+    const n = (state.data.others || []).length, u = unmatched().length;
+    return `<div class="dl-chips dl-pages"><button data-page="hf" class="${state.page === "hf" ? "on" : ""}">Handpicked</button>
+      <button data-page="other" class="${state.page === "other" ? "on" : ""}">Other shipments (${n})</button></div>
+      ${state.page === "hf" && u ? `<div class="dl-bar bad"><span><b>${u} shipment${u > 1 ? "s" : ""}</b> could not be matched to your products and ${u > 1 ? "are" : "is"} not tracked. Check <b>Other shipments</b>.</span></div>` : ""}`;
+  }
+
+  function others() {
+    const list = (state.data.others || []).filter((x) => matches(x.awb, x.ref, x.receiver, x.destination, x.goods, x.status));
+    return `<section class="dl-box"><h3>Other shipments <span class="count">${list.length}</span></h3>
+      <p class="muted small">On the same Elite account but not counted as Handpicked: they are left out of the dashboard and all messages. If one is yours, press This is ours.</p>
+      <div class="dl-scroll"><table class="dl-table"><tr><th>AWB / reference</th><th>Customer</th><th>Contents</th><th>Elite status</th><th>Why it is here</th><th></th></tr>
+      ${list.map((x) => `<tr><td><b>${esc(x.awb)}</b><br><span class="muted">${esc(x.ref)}</span></td><td>${esc(x.receiver)}<br><span class="muted">${esc(x.destination)}</span></td>
+        <td>${esc(x.goods || "Not read")}</td><td>${esc(x.status || "–")}<br><span class="muted">${esc(date(x.booked_on))}</span></td>
+        <td><span class="chip">${esc(why(x))}</span></td>
+        <td><button class="btn small primary" data-own="${esc(x.awb)}" data-to="handpicked">This is ours</button>
+          ${x.owner_override ? `<button class="btn small" data-own="${esc(x.awb)}" data-to="">Undo</button>` : ""}</td></tr>`).join("")
+        || '<tr><td colspan="6" class="muted">Nothing here.</td></tr>'}</table></div></section>`;
+  }
+
+  function slots() {
+    const today = dayKey(state.data.now);
+    const list = state.data.shipments.filter((x) => x.slot_date && (x.slot_date >= today || !["delivered", "void"].includes(x.stage)) && matches(x.awb, x.ref, x.receiver))
+      .sort((a, b) => (a.slot_date + a.slot_from).localeCompare(b.slot_date + b.slot_from));
+    if (!list.length) return "";
+    const flags = flagsByRef();
+    return `<section class="dl-box"><h3>Customer time slots <span class="count">${list.length}</span></h3>
+      <div class="dl-scroll"><table class="dl-table"><tr><th>Time slot</th><th>AWB / reference</th><th>Customer</th><th>Status</th></tr>
+      ${list.map((x) => `<tr class="${(flags.get(x.awb) || []).some((f) => f.kind.startsWith("slot_")) ? "bad" : x.slot_date === today ? "warn" : ""}" data-awb="${esc(x.awb)}" tabindex="0">
+        <td><b>${esc(slotText(slotOf(x)))}</b>${x.slot_note ? `<br><span class="muted">${esc(x.slot_note)}</span>` : ""}</td><td>${esc(x.awb)}<br><span class="muted">${esc(x.ref)}</span></td>
+        <td>${esc(x.receiver)}<br><span class="muted">${esc(x.destination)}</span></td><td><span class="chip st ${stageClass(x.stage)} bg-bar">${esc(STAGE[x.stage] || x.stage)}</span></td></tr>`).join("")}</table></div></section>`;
+  }
+
   const stageClass = (s) => ({ awaiting: "s-ready", picked: "s-accepted", out: "s-dispatched", delivered: "s-delivered" }[s] || "s-returned");
 
   function homeTrials() {
@@ -170,7 +237,8 @@ export function createDeliveries({ api, esc, errMsg, toast, root, openDrawer }) 
   function render() {
     if (!state.data) { root.innerHTML = '<p class="muted dl-pad">Loading deliveries…</p>'; return; }
     const open = [...root.querySelectorAll("details.dl-msg")].map((d) => d.open);
-    root.innerHTML = statusBar() + tiles() + checkpoints() + deviations() + shipmentTable() + homeTrials() + performance() + messages();
+    root.innerHTML = statusBar() + pages() + (state.page === "other" ? others()
+      : tiles() + checkpoints() + slots() + deviations() + shipmentTable() + homeTrials() + performance() + messages());
     root.querySelectorAll("details.dl-msg").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   }
 
@@ -178,16 +246,36 @@ export function createDeliveries({ api, esc, errMsg, toast, root, openDrawer }) 
     const s = state.data.shipments.find((x) => x.awb === awb);
     if (!s) return;
     const flags = flagsByRef().get(awb) || [];
-    openDrawer(`${esc(s.awb)} <span class="chip st ${stageClass(s.stage)} bg-bar">${esc(STAGE[s.stage] || s.stage)}</span>`, `${s.ref} · Elite`,
+    const box = openDrawer(`${esc(s.awb)} <span class="chip st ${stageClass(s.stage)} bg-bar">${esc(STAGE[s.stage] || s.stage)}</span>`, `${s.ref} · Elite`,
       `${flags.length ? `<div class="section"><h4>Deviations</h4>${flags.map((x) => `<div class="note-box"><b>${esc(KIND[x.kind] || x.kind)}</b> · ${esc(x.detail)}</div>`).join("")}</div>` : ""}
       <div class="section"><h4>Shipment</h4><dl class="kv"><dt>Customer</dt><dd>${esc(s.receiver)}</dd><dt>City</dt><dd>${esc(s.destination)}</dd><dt>Payment</dt><dd>${esc(s.pay_mode)}</dd>
         <dt>Elite status</dt><dd>${esc(s.status || "–")}</dd><dt>Pickup due</dt><dd>${esc(date(s.collect_day))}</dd><dt>Delivery due</dt><dd>${esc(date(s.deliver_day))}</dd>
-        ${s.rescheduled_to ? `<dt>Rescheduled to</dt><dd>${esc(date(s.rescheduled_to))}</dd>` : ""}<dt>Attempts</dt><dd>${esc(s.attempts || 0)}</dd></dl></div>
+        ${s.rescheduled_to ? `<dt>Rescheduled to</dt><dd>${esc(date(s.rescheduled_to))}</dd>` : ""}<dt>Attempts</dt><dd>${esc(s.attempts || 0)}</dd><dt>Contents</dt><dd>${esc(s.goods || "–")}</dd></dl></div>
+      <div class="section"><h4>Customer time slot</h4>${slotOf(s) ? `<p><b>${esc(slotText(slotOf(s)))}</b></p>` : ""}
+        ${["delivered", "void"].includes(s.stage) ? (slotOf(s) ? "" : '<p class="muted">Not needed any more.</p>') : slotFormHtml(slotOf(s), esc)}</div>
       <div class="section"><h4>History from Elite</h4><ul class="timeline">${(s.events || []).slice().reverse().map((e) =>
-        `<li><div class="who">${esc(when(e.at))}${e.branch ? " · " + esc(e.branch) : ""}</div><div>${esc(e.text)}</div></li>`).join("") || "<li>No history read yet.</li>"}</ul></div>`);
+        `<li><div class="who">${esc(when(e.at))}${e.branch ? " · " + esc(e.branch) : ""}</div><div>${esc(e.text)}</div></li>`).join("") || "<li>No history read yet.</li>"}</ul></div>
+      <div class="section"><button class="btn small" data-notours>Not our shipment</button></div>`);
+    wireSlotForm(box, async (v) => {
+      try { const res = await api.setSlot(null, s.awb, v); toast(slotSaved(res, v), 4000); await load(true); showShipment(awb); }
+      catch (e) { toast(errMsg(e), 4000); }
+    });
+    box.querySelector("[data-notours]").onclick = async () => {
+      if (!confirm(`Move ${s.awb} to Other shipments? It will no longer be tracked or reported.`)) return;
+      try { await api.setOwner(s.awb, "other"); toast("Moved to Other shipments"); box.dataset.dirty = ""; document.querySelector("#closeDrawer").click(); await load(true); }
+      catch (e) { toast(errMsg(e), 4000); }
+    };
   }
 
   root.addEventListener("click", async (e) => {
+    const page = e.target.closest("[data-page]");
+    if (page) { state.page = page.dataset.page; render(); return; }
+    const own = e.target.closest("[data-own]");
+    if (own) {
+      try { await api.setOwner(own.dataset.own, own.dataset.to || null); toast(own.dataset.to ? "Now tracked as Handpicked" : "Back to automatic"); await load(true); }
+      catch (err) { toast(errMsg(err), 4000); }
+      return;
+    }
     const f = e.target.closest("[data-filter]");
     if (f) { state.filter = state.filter === f.dataset.filter && f.classList.contains("dl-tile") ? "open" : f.dataset.filter; render(); return; }
     const send = e.target.closest("[data-send]"), drop = e.target.closest("[data-discard]");
@@ -220,7 +308,7 @@ export function demoDeliveries() {
     const names = ["Sara K.", "Omar A.", "Rema T.", "Priya M.", "John D.", "Fatima R.", "Ali H.", "Nadia S.", "Mark P.", "Aisha B."];
     const booked = at(bookedOffset, "11:20"), picked = stage === "awaiting" || stage === "void" ? null : at(bookedOffset, i % 3 ? "18:50" : "20:55");
     const s = { awb, ref: i % 3 ? `BB-S1-300008${88000 + i}` : `HF-${1040 + i}`, receiver: names[i % names.length], destination: ["DUBAI", "ABU DHABI", "SHARJAH"][i % 3],
-      pay_mode: "PREPAID", stage, status: STAGE[stage], booked_at: booked, picked_at: picked, collect_day: day(bookedOffset), deliver_day: day(bookedOffset + 1),
+      pay_mode: "PREPAID", goods: "HF2130CG1522 x 1", stage, status: STAGE[stage], booked_at: booked, picked_at: picked, collect_day: day(bookedOffset), deliver_day: day(bookedOffset + 1),
       out_at: ["out", "delivered"].includes(stage) ? at(bookedOffset + 1, "08:40") : null,
       delivered_at: stage === "delivered" ? at(bookedOffset + 1, "13:10") : null, attempts: ["out", "delivered"].includes(stage) ? 1 : 0, ...extra };
     s.events = [["Shipment Information Received", s.booked_at], ["Shipment Picked Up", s.picked_at], ["With Delivery Courier", s.out_at], ["Delivered", s.delivered_at]]
@@ -230,6 +318,11 @@ export function demoDeliveries() {
   };
   const shipments = [ship("awaiting", 0), ship("awaiting", 0), ship("awaiting", -3), ship("picked", -1), ship("out", -1), ship("out", -2, { problem: "No Response", attempts: 2 }),
     ship("delivered", -1), ship("delivered", -1), ship("delivered", -2), ship("delivered", -2), ship("delivered", -3), ship("void", -2), ship("picked", 0), ship("returned", -6)];
+  Object.assign(shipments[3], { slot_date: day(1), slot_from: "14:00", slot_to: "17:00", slot_note: "Call before arriving" });
+  const others = [
+    { awb: "1190000200", ref: "C-0064 | TRNS-00000", receiver: "Sample Person", destination: "DUBAI", status: "Delivered", booked_on: day(-4), goods: "Grip bottle 8g", owner: "other", owner_override: null },
+    { awb: "1190000201", ref: "Sample-01122026", receiver: "Sample Buyer", destination: "SHARJAH", status: "Arrived Facility", booked_on: day(-1), goods: "HP-02 - 3", owner: "unconfirmed", owner_override: null },
+  ];
   const exc = (kind, s, detail, to_role = "elite_group") => ({ kind, ref: s.awb || s.order_key, label: s.ref || s.order_name, detail, to_role,
     due_at: at(-1, "19:00"), escalations: 1, escalated_for: day(0) });
   const trials = [
@@ -240,8 +333,17 @@ export function demoDeliveries() {
   const messages = [{ id: 1, created_at: new Date(Date.now() - H).toISOString(), to_role: "elite_group", status: "preview", body }];
   const data = () => ({ now: new Date().toISOString(), sync: { last_ok: new Date(Date.now() - 6 * 60000).toISOString() }, today_is_workday: true,
     rules: { escalate_mode: "preview", elite_group_id: "", t_collect_warn: "18:00", t_collect: "19:00", t_morning: "11:00", t_eod: "21:00" },
-    shipments, messages, home_trials: trials, waiting_awb: [],
+    shipments, others, messages, home_trials: trials, waiting_awb: [],
     exceptions: [exc("not_collected", shipments[2], `SHARJAH | pickup was due ${day(-3)}`), exc("not_delivered", shipments[5], "SHARJAH | 2 attempt(s) | last: No Response"),
       exc("returned", shipments[13], "DUBAI | Shipment return to shipper"), exc("ht_not_dispatched", trials[0], "Dubai | home trial | warehouse status accepted", "owner")] });
-  return { async deliveries() { return data(); }, async deliveryMessage(id, action) { messages.find((m) => m.id === id).status = action === "send" ? "pending" : "discarded"; } };
+  return {
+    async deliveries() { return data(); },
+    async deliveryMessage(id, action) { messages.find((m) => m.id === id).status = action === "send" ? "pending" : "discarded"; },
+    async setSlot(key, awb, v) { Object.assign(shipments.find((s) => s.awb === awb), { slot_date: v?.date || null, slot_from: v?.from, slot_to: v?.to, slot_note: v?.note }); return { ok: true, told_elite: true, live: true }; },
+    async setOwner(awb, to) {
+      const i = others.findIndex((x) => x.awb === awb), j = shipments.findIndex((x) => x.awb === awb);
+      if (to === "handpicked" && i >= 0) { const [x] = others.splice(i, 1); shipments.push({ ...x, stage: "picked", booked_at: new Date(Date.now() - D).toISOString(), collect_day: day(-1), deliver_day: day(0), events: [] }); }
+      if (to === "other" && j >= 0) { const [x] = shipments.splice(j, 1); others.push({ ...x, owner: "handpicked", owner_override: "other", booked_on: day(-1) }); }
+    },
+  };
 }

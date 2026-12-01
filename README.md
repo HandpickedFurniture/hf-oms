@@ -28,6 +28,11 @@ Elite shipments and home trials against the delivery promise. The edge function 
 portal every 20 minutes (07:00-22:59 Dubai), read only; the rules are in the database
 (`hf-app/supabase/sql/20261201_hf_delivery_tracking.sql`).
 
+Only Handpicked shipments are tracked (parcel contents matched to our product codes); the rest are on the
+**Other shipments** page, where a wrong tag can be corrected. At each of the three checks (11 am, 7 pm, 9 pm)
+one WhatsApp message lists everything still outstanding. A customer time slot (order card or shipment) replaces
+the next-day promise, goes to the Elite group, and is chased an hour before it and when it is missed.
+
 | Deviation | When (Dubai, working days) |
 |---|---|
 | Not collected | booked by 4 pm: not picked up by 7 pm that day; later bookings: next working day |
@@ -35,6 +40,9 @@ portal every 20 minutes (07:00-22:59 Dubai), read only; the rules are in the dat
 | Not delivered | delivery day, 9 pm |
 | Being returned | as soon as Elite shows it |
 | No AWB / home trial late | to Handpicked only, never to the Elite group |
+
+Handpicked staff can also edit a customer's name, phone and address on the order card; if the AWB already
+exists the Elite group can be told (the printed AWB keeps the old details).
 
 Times, `escalate_mode` (off / preview / live), `elite_group_id` and `elite_exclude_ref` are rows in
 `hf.router_config`; days off other than Sunday go in `hf.holidays`. In preview mode nothing is posted unless
