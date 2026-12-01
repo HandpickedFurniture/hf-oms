@@ -2,7 +2,7 @@
 // the fn_oms_* functions, which check that the signed-in person is an active HF OMS user.
 // ?demo=1 runs with sample orders and no sign-in (nothing is saved).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
-import { createDeliveries, demoDeliveries, slotText, slotFormHtml, wireSlotForm, slotSaved } from "./deliveries.js?v=4";
+import { createDeliveries, demoDeliveries, slotText, slotFormHtml, wireSlotForm, slotSaved } from "./deliveries.js?v=5";
 
 const SUPABASE_URL = "https://jrevqijbzzwdcwxcnwfa.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I4J8srUWlXVnkI-9qGpPQg_XblXWZ8r"; // publishable key: safe in the browser
@@ -13,12 +13,13 @@ const DEMO_ROLE = new URLSearchParams(location.search).get("demo") === "hf" ? "h
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get("type");
 const sb = DEMO ? null : createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
 
-const FLOW = ["new", "accepted", "ready", "dispatched", "delivered"];
+const FLOW = ["new", "accepted", "dispatched", "delivered"];
 const EXC = ["oos", "damaged", "issue", "returned"];
 const LABEL = { new: "New", accepted: "Accepted", ready: "Ready", dispatched: "Dispatched", delivered: "Delivered",
   oos: "Out of stock", damaged: "Damaged", issue: "Issue", returned: "Returned" };
-const NEXT = { new: ["accepted", "Accept"], accepted: ["ready", "Mark ready"], ready: ["dispatched", "Mark dispatched"],
-  dispatched: ["delivered", "Mark delivered"] };
+const NEXT = { new: ["accepted", "Accept"], accepted: ["dispatched", "Mark dispatched"], dispatched: ["delivered", "Mark delivered"] };
+// "ready" was merged into "accepted": orders saved as ready before the merge show there ("ready" stays only in old history lines)
+const stageOf = (s) => (s === "ready" ? "accepted" : s);
 const CHANNEL = { shopify: "Website", danube: "Danube", whatsapp: "WhatsApp", home_trial: "Website", manual: "Manual", crm: "CRM" };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -63,6 +64,7 @@ const api = DEMO ? (() => {   // time slots are saved on an order (key) or on a 
   },
   async setOwner(awb, owner) { const { error } = await sb.rpc("fn_oms_set_owner", { p_awb: awb, p_owner: owner }); if (error) throw error; },
   async deliveries() { const { data, error } = await sb.rpc("fn_oms_delivery_dashboard", { p_days: 14 }); if (error) throw error; return data; },
+  async deliveryRefresh() { const { data, error } = await sb.rpc("fn_oms_delivery_refresh"); if (error) throw error; return data; },
   async deliveryMessage(id, action) { const { error } = await sb.rpc("fn_oms_delivery_message", { p_id: id, p_action: action }); if (error) throw error; },
 };
 
@@ -103,14 +105,14 @@ function visible() {
 function cardHtml(o) {
   const lines = (o.lines || []).map((l) => `<li><span>${esc(l.sku)} × ${esc(l.qty)}${l.replaced ? ' <span class="chip chg">changed</span>' : ""}</span>${l.bin ? `<span class="bin">Bin ${esc(l.bin)}</span>` : ""}</li>`).join("");
   const due = dueText(o);
-  return `<button class="card s-${esc(o.status)} t-${esc(o.order_type)}${isOverdue(o) ? " overdue" : ""}" data-key="${esc(o.order_key)}">
+  return `<button class="card s-${esc(stageOf(o.status))} t-${esc(o.order_type)}${isOverdue(o) ? " overdue" : ""}" data-key="${esc(o.order_key)}">
     <div class="top"><span class="no">${esc(o.order_name)}</span>
       <span class="chips">${o.order_type === "home_trial" ? '<span class="chip ht">Home trial</span>' : `<span class="chip">${esc(CHANNEL[o.channel] || o.channel)}</span>`}
       ${o.order_type === "delivery" ? `<span class="chip cod">${esc(codText(o))}</span>` : ""}</span></div>
     <div>${esc(o.customer_name)}${o.city ? ` · ${esc(o.city)}` : ""}</div>
     ${o.slot ? `<div><span class="chip ht">Slot ${esc(slotText(o.slot))}</span></div>` : ""}
     <ul class="lines">${lines}</ul>
-    <div class="meta"><span>${due ? (isOverdue(o) ? `<span class="chip over">${esc(due)}</span>` : esc(due)) : esc(LABEL[o.status] || "")}</span>
+    <div class="meta"><span>${due ? (isOverdue(o) ? `<span class="chip over">${esc(due)}</span>` : esc(due)) : esc(LABEL[stageOf(o.status)] || "")}</span>
       <span>${o.awb_number ? "AWB " + esc(o.awb_number) + " · " : ""}${o.weight_kg ? esc(o.weight_kg) + " kg · " : ""}${o.comments ? o.comments + " comment" + (o.comments > 1 ? "s" : "") : "No comments"}</span></div>
   </button>`;
 }
@@ -118,7 +120,7 @@ function cardHtml(o) {
 function renderBoard() {
   const list = visible();
   const by = Object.fromEntries([...FLOW, ...EXC].map((s) => [s, []]));
-  list.forEach((o) => by[o.status]?.push(o));
+  list.forEach((o) => by[stageOf(o.status)]?.push(o));
   const col = (s, exc) => `<section class="col s-${s}${exc ? " exc" : ""}${state.tab === s ? " show" : ""}" data-status="${s}">
       <div class="col-head"><span>${LABEL[s]}</span><span class="count">${by[s].length}</span></div>
       <div class="col-body">${by[s].map(cardHtml).join("") || '<div class="empty">No orders</div>'}</div></section>`;
@@ -132,10 +134,21 @@ async function load(quiet) {
     renderBoard();
     $("#updated").textContent = "Updated " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     if (state.open) await openOrder(state.open, true);
-  } catch (e) { if (!quiet) toast("Could not load orders: " + errMsg(e)); }
+    return true;
+  } catch (e) { if (!quiet) toast("Could not load orders: " + errMsg(e)); return false; }
+}
+// the Refresh button always says what happened; on Tracking it also asks for a new reading from Elite
+async function manualRefresh() {
+  const b = $("#refreshBtn");
+  if (b.disabled) return;
+  b.disabled = true; b.textContent = "Refreshing…";
+  try {
+    if (state.view === "deliveries") await deliveries.refreshNow((text) => (b.textContent = text));
+    else if (await load()) toast("Orders updated " + new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }));
+  } finally { b.disabled = false; b.textContent = "Refresh"; }
 }
 
-// ---------------------------------------------------------------- deliveries dashboard (Handpicked only)
+// ---------------------------------------------------------------- tracking dashboard (Handpicked only)
 const deliveries = createDeliveries({ api, esc, errMsg, toast, root: $("#deliveries"),
   openDrawer(title, sub, html) { state.open = null; $("#dTitle").innerHTML = title; $("#dSub").textContent = sub; $("#dBody").innerHTML = html; $("#dBody").dataset.dirty = ""; $("#drawer").hidden = false; return $("#dBody"); } });
 const refresh = (quiet) => (state.view === "deliveries" ? deliveries.load(quiet) : load(quiet));
@@ -148,7 +161,7 @@ function setView(view) {
   $("#drawer").hidden = true; state.open = null;
   $("#search").placeholder = d ? "Search AWB, reference, customer" : "Search order, customer, SKU, AWB";
   $("#search").value = ""; state.q = ""; deliveries.search("");
-  history.replaceState(null, "", location.pathname + location.search + (d ? "#deliveries" : ""));
+  history.replaceState(null, "", location.pathname + location.search + (d ? "#tracking" : ""));
   refresh();
 }
 
@@ -160,10 +173,11 @@ async function openOrder(key, refresh) {
   state.open = key;
   let o;
   try { o = await api.order(key); } catch (e) { toast(errMsg(e)); return; }
-  $("#dTitle").innerHTML = `${esc(o.order_name)} <span class="chip st s-${esc(o.status)} bg-bar">${esc(LABEL[o.status])}</span>
+  const stage = stageOf(o.status);
+  $("#dTitle").innerHTML = `${esc(o.order_name)} <span class="chip st s-${esc(stage)} bg-bar">${esc(LABEL[stage])}</span>
     ${o.order_type === "home_trial" ? '<span class="chip ht">Home trial</span>' : '<span class="chip">Delivery</span>'}`;
   $("#dSub").textContent = `${CHANNEL[o.channel] || o.channel} · sent to warehouse ${o.released_at ? fmtTime(o.released_at) : "-"}`;
-  const next = NEXT[o.status];
+  const next = NEXT[stage];
   const exceptionBtns = EXC.filter((s) => s !== o.status).map((s) => `<button class="btn st s-${s} bg-bar" data-exc="${s}">${LABEL[s]}</button>`).join("");
   const backBtn = EXC.includes(o.status) ? `<button class="btn" data-set="accepted">Back to Accepted</button>` : "";
   const due = dueText(o);
@@ -331,7 +345,7 @@ function enter(me) {
   $("#login").hidden = true; $("#app").hidden = false;
   $("#userBtn").textContent = `${me.name} · Sign out`;
   $("#viewSeg").hidden = me.role === "warehouse";
-  setView(location.hash === "#deliveries" ? "deliveries" : "orders");
+  setView(["#tracking", "#deliveries"].includes(location.hash) ? "deliveries" : "orders");
   clearInterval(state.timer);
   state.timer = setInterval(() => !document.hidden && refresh(true), 60000);
 }
@@ -350,7 +364,7 @@ $("#forgotBtn").onclick = async () => {
   $("#loginMsg").textContent = error ? error.message : "If the email has an account, a reset link is on its way.";
 };
 $("#userBtn").onclick = async () => { if (DEMO) return toast("Demo mode"); await sb.auth.signOut(); location.reload(); };
-$("#refreshBtn").onclick = () => refresh();
+$("#refreshBtn").onclick = manualRefresh;
 document.querySelectorAll("#viewSeg button").forEach((b) => b.onclick = () => setView(b.dataset.view));
 $("#search").oninput = (e) => { if (state.view === "deliveries") return deliveries.search(e.target.value); state.q = e.target.value; renderBoard(); };
 $("#overdueOnly").onchange = (e) => { state.overdueOnly = e.target.checked; renderBoard(); };

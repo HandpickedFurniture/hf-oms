@@ -185,6 +185,45 @@ dialog h3 { margin-top: 0; }
 .dl-msg summary { cursor: pointer; }
 .dl-msg pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; background: #F6F8FB; border-radius: 8px; padding: 10px; }
 
+/* tracking colours: one per stage and one per kind of deviation, always shown together with a label.
+   --bar = edges and meters, --deep = chips with white text, --tint = backgrounds */
+.tr-awaiting, .k-not_collected { --bar: #C98A00; --deep: #8A5E00; --tint: #FFF2CF; }
+.tr-picked, .k-not_booked { --bar: #3B82F6; --deep: #1D5FD1; --tint: #E5EFFF; }
+.tr-out { --bar: #5B2FB0; --deep: #5B2FB0; --tint: #EDE5FB; }
+.tr-delivered { --bar: #1E8A4C; --deep: #176F3D; --tint: #E0F3E8; }
+.tr-returned, .k-returned { --bar: #C0267E; --deep: #A61E6C; --tint: #FCE4F1; }
+.tr-void { --bar: #5F6B7A; --deep: #4B5563; --tint: #EEF0F3; }
+.k-not_out { --bar: #D9661F; --deep: #9A3412; --tint: #FDEADB; }
+.k-not_delivered { --bar: #D23A3A; --deep: #A92B2B; --tint: #FDE6E6; }
+.k-slot_missed, .k-slot_at_risk { --bar: #A21CAF; --deep: #86198F; --tint: #F7E6F9; }
+.k-ht_not_dispatched, .k-ht_not_delivered { --bar: #0E7490; --deep: #155E75; --tint: #DEF2F8; }
+.dl-tile[class*="tr-"] { background: var(--tint); border-color: color-mix(in srgb, var(--bar) 45%, white); border-top-color: var(--bar); }
+.dl-tile.on { outline: 3px solid var(--bar, var(--focus)); box-shadow: 0 3px 12px rgba(23,32,46,.16); }
+.dl-check[class*="tr-"] { border-top: 5px solid var(--bar); background: var(--tint); }
+.dl-check[class*="tr-"] .meter { background: #fff; }
+.dl-check[class*="tr-"] .meter i { background: var(--bar); }
+.dl-check.bad[class*="tr-"] { background: var(--oos-t); border-color: var(--oos); }
+.dl-check.bad[class*="tr-"] .meter i { background: var(--oos); }
+.dl-table tr.tone td { background: color-mix(in srgb, var(--tint) 62%, white); }
+.dl-table tr.tone td:first-child { box-shadow: inset 5px 0 0 var(--bar); padding-left: 12px; }
+.dl-group h4 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 99px; background: var(--bar); margin-right: 7px; }
+.chip.st[class*="tr-"] { background: var(--deep) !important; }
+.chip.dev { background: var(--deep); color: #fff; font-weight: 600; white-space: normal; }
+.chip.soon { background: #FFF2CF; color: #6B4E00; font-weight: 600; box-shadow: inset 0 0 0 1px #C98A00; }
+.chip.problem { background: #FDEADB; color: #8A3B08; font-weight: 600; white-space: normal; }
+.chip.done { background: #176F3D; color: #fff; font-weight: 700; }
+.chip.msg-preview { background: #E5EFFF; color: #1D4E9E; }
+.chip.msg-pending, .chip.msg-sending { background: #FFF2CF; color: #6B4E00; }
+.chip.msg-sent { background: #E0F3E8; color: #145C33; }
+.chip.msg-failed { background: var(--overdue); color: #fff; font-weight: 700; }
+.score { display: inline-block; padding: 1px 8px; border-radius: 99px; font-weight: 600; white-space: nowrap; }
+.score.good { background: #E0F3E8; color: #145C33; }
+.score.fair { background: #FFF2CF; color: #6B4E00; }
+.score.poor { background: #FDE6E6; color: #8F2222; }
+.dl-bar.ok { border-color: #8FCBA8; background: #F0F9F4; }
+.dl-showing { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: #EEF4FF; border: 1px solid var(--focus); border-radius: 10px; padding: 8px 12px; }
+
 /* time slots and customer edits */
 input[type=date], input[type=time] { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; color: var(--ink); }
 .row.wrap { flex-wrap: wrap; }
@@ -208,6 +247,9 @@ input[type=date], input[type=time] { border: 1px solid var(--line); border-radiu
   .sep { display: none; }
   .kv { grid-template-columns: 96px 1fr; }
   .deliveries { padding: 10px 12px 24px; }
+  .dl-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .dl-tile { padding: 6px 8px; font-size: 12px; align-content: start; }
+  .dl-tile .n { font-size: 22px; }
 }
 
 /* printing the pick slip */

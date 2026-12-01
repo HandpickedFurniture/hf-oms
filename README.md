@@ -8,7 +8,8 @@ Order cards for the Al Sharqi warehouse (and Handpicked staff). Static web app +
 
 ## Pipeline
 
-New → Accepted → Ready → Dispatched → Delivered, plus Out of stock, Damaged, Issue, Returned.
+New → Accepted → Dispatched → Delivered, plus Out of stock, Damaged, Issue, Returned.
+(Ready was merged into Accepted; orders saved as `ready` before the merge show in Accepted.)
 Card colour = status. Border = order type: solid **Delivery**, dashed **Home trial**.
 Out of stock / Damaged / Issue / Returned need a note (photo optional) and alert Handpicked.
 Only Handpicked can move an order back to New.
@@ -22,7 +23,7 @@ Only Handpicked can move an order back to New.
 - 6 pm summary (`fn_hf_oms_daily_summary`, cron `hf-oms-daily-summary` 14:00 UTC) to Al Sharqi + info@:
   orders per status (delivery / home trial), missed cut-off, out of stock / damaged / issue.
 
-## Deliveries dashboard (Handpicked staff only, `#deliveries`)
+## Tracking dashboard (Handpicked staff only, `#tracking`)
 
 Elite shipments and home trials against the delivery promise. The edge function `hf-elite-track` reads the Elite
 portal every 20 minutes (07:00-22:59 Dubai), read only; the rules are in the database
@@ -48,7 +49,10 @@ Times, `escalate_mode` (off / preview / live), `elite_group_id` and `elite_exclu
 `hf.router_config`; days off other than Sunday go in `hf.holidays`. In preview mode nothing is posted unless
 someone presses Send on a message.
 
-Demo: `?demo=hf#deliveries`.
+The tiles at the top filter the page. Refresh asks for a new Elite reading (`fn_oms_delivery_refresh`: 07:00-22:59 Dubai,
+at most once every 3 minutes). Colours: one per stage and per kind of deviation, always with a label.
+
+Demo: `?demo=hf#tracking`.
 
 ## Access
 
