@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <!-- sign in -->
@@ -88,7 +88,8 @@
     <form method="dialog" id="noteForm">
       <h3 id="noteTitle"></h3>
       <label>What happened? <textarea id="noteText" rows="3" required></textarea></label>
-      <label>Photo (optional) <input id="notePhoto" type="file" accept="image/*" capture="environment"></label>
+      <label>Photo (optional) <input id="notePhoto" type="file" accept="image/*"></label>
+      <button class="btn" type="button" id="noteCam">Take photo</button>
       <div class="row end">
         <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
         <button class="btn primary" value="ok">Save</button>
@@ -112,9 +113,27 @@
     </form>
   </dialog>
 
+  <!-- in-app camera -->
+  <dialog id="camDlg">
+    <h3 id="camTitle"></h3>
+    <video id="camVideo" autoplay playsinline muted></video>
+    <p id="camMsg" class="msg" role="status"></p>
+    <div class="row wrap">
+      <button type="button" class="btn primary" id="camShot">Take photo</button>
+      <button type="button" class="btn" id="camFlip">Switch camera</button>
+      <label class="btn">Upload files <input id="camFiles" type="file" accept="image/*" multiple hidden></label>
+    </div>
+    <div id="camThumbs" class="thumbs"></div>
+    <div class="row end wrap">
+      <button type="button" class="btn ghost" id="camCancel">Cancel</button>
+      <button type="button" class="btn" id="camSkip">Continue without photo</button>
+      <button type="button" class="btn primary" id="camOk">Save</button>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
   <div id="printArea" class="print-area"></div>
 
-  <script type="module" src="app.js?v=5"></script>
+  <script type="module" src="app.js?v=6"></script>
 </body>
 </html>

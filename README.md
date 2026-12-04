@@ -8,8 +8,9 @@ Order cards for the Al Sharqi warehouse (and Handpicked staff). Static web app +
 
 ## Pipeline
 
-New → Accepted → Dispatched → Delivered, plus Out of stock, Damaged, Issue, Returned.
-(Ready was merged into Accepted; orders saved as `ready` before the merge show in Accepted.)
+New → Ready → Dispatched → Delivered, plus Out of stock, Damaged, Issue, Returned.
+(Ready is stored as `accepted`; orders saved as `ready` by older versions show in the same stage.)
+Marking Ready or Dispatched opens the in-app camera (`camera.js`); photos can be skipped or added later from the order card.
 Card colour = status. Border = order type: solid **Delivery**, dashed **Home trial**.
 Out of stock / Damaged / Issue / Returned need a note (photo optional) and alert Handpicked.
 Only Handpicked can move an order back to New.

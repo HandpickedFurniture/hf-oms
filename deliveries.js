@@ -9,7 +9,7 @@ const KIND = {
   not_booked: "No AWB booked", ht_not_dispatched: "Home trial not dispatched", ht_not_delivered: "Home trial not delivered",
 };
 const KIND_ORDER = Object.keys(KIND);
-const HT_LABEL = { new: "New", accepted: "Accepted", ready: "Accepted", dispatched: "Dispatched", delivered: "Delivered",
+const HT_LABEL = { new: "New", accepted: "Ready", ready: "Ready", dispatched: "Dispatched", delivered: "Delivered",
   oos: "Out of stock", damaged: "Damaged", issue: "Issue", returned: "Returned" };
 
 // ---------------------------------------------------------------- customer time slot (used here and on order cards)
@@ -384,7 +384,7 @@ export function demoDeliveries() {
     rules: { escalate_mode: "preview", elite_group_id: "", t_collect_warn: "18:00", t_collect: "19:00", t_morning: "11:00", t_eod: "21:00" },
     shipments, others, messages, home_trials: trials, waiting_awb: [],
     exceptions: [exc("not_collected", shipments[2], `SHARJAH | pickup was due ${day(-3)}`), exc("not_delivered", shipments[5], "SHARJAH | 2 attempt(s) | last: No Response"),
-      exc("returned", shipments[13], "DUBAI | Shipment return to shipper"), exc("ht_not_dispatched", trials[0], "Dubai | home trial | warehouse status accepted", "owner")] });
+      exc("returned", shipments[13], "DUBAI | Shipment return to shipper"), exc("ht_not_dispatched", trials[0], "Dubai | home trial | warehouse status ready", "owner")] });
   return {
     pollMs: 700,
     async deliveries() { return data(); },

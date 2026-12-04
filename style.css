@@ -145,6 +145,19 @@ dialog h3 { margin-top: 0; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #17202E; color: #fff; padding: 10px 16px; border-radius: 8px; z-index: 30; max-width: calc(100% - 32px); }
 .print-area { display: none; }
 
+/* stage photos and in-app camera */
+.stage { display: grid; gap: 6px; margin-bottom: 10px; }
+.stage-head { display: flex; gap: 8px; align-items: center; }
+.stage-head .btn { margin-left: auto; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+.thumbs img { width: 76px; height: 76px; object-fit: cover; border-radius: 8px; display: block; }
+.thumbs button { position: relative; border: 0; padding: 0; background: none; cursor: pointer; }
+.thumbs button::after { content: "×"; position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 99px; background: #17202E; color: #fff; line-height: 20px; }
+#camDlg { width: min(520px, calc(100% - 16px)); }
+#camDlg[open] { display: grid; gap: 10px; }
+#camDlg h3 { margin: 0; }
+#camVideo { width: 100%; max-height: 46vh; background: #000; border-radius: 8px; object-fit: contain; }
+
 /* deliveries dashboard */
 .orders-only.off { display: none !important; }
 .deliveries { padding: 12px 16px 32px; display: grid; gap: 14px; max-width: 1400px; margin: 0 auto; grid-template-columns: minmax(0, 1fr); }

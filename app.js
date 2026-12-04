@@ -2,7 +2,8 @@
 // the fn_oms_* functions, which check that the signed-in person is an active HF OMS user.
 // ?demo=1 runs with sample orders and no sign-in (nothing is saved).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
-import { createDeliveries, demoDeliveries, slotText, slotFormHtml, wireSlotForm, slotSaved } from "./deliveries.js?v=5";
+import { takePhotos } from "./camera.js?v=6";
+import { createDeliveries, demoDeliveries, slotText, slotFormHtml, wireSlotForm, slotSaved } from "./deliveries.js?v=6";
 
 const SUPABASE_URL = "https://jrevqijbzzwdcwxcnwfa.supabase.co";
 const SUPABASE_KEY = "sb_publishable_I4J8srUWlXVnkI-9qGpPQg_XblXWZ8r"; // publishable key: safe in the browser
@@ -15,11 +16,13 @@ const sb = DEMO ? null : createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { pers
 
 const FLOW = ["new", "accepted", "dispatched", "delivered"];
 const EXC = ["oos", "damaged", "issue", "returned"];
-const LABEL = { new: "New", accepted: "Accepted", ready: "Ready", dispatched: "Dispatched", delivered: "Delivered",
+const LABEL = { new: "New", accepted: "Ready", ready: "Ready", dispatched: "Dispatched", delivered: "Delivered",
   oos: "Out of stock", damaged: "Damaged", issue: "Issue", returned: "Returned" };
-const NEXT = { new: ["accepted", "Accept"], accepted: ["dispatched", "Mark dispatched"], dispatched: ["delivered", "Mark delivered"] };
-// "ready" was merged into "accepted": orders saved as ready before the merge show there ("ready" stays only in old history lines)
+const NEXT = { new: ["accepted", "Mark ready"], accepted: ["dispatched", "Mark dispatched"], dispatched: ["delivered", "Mark delivered"] };
+// the "Ready" stage is stored as "accepted"; orders saved as "ready" by older versions show in the same stage
 const stageOf = (s) => (s === "ready" ? "accepted" : s);
+// photo stages (stored status -> name on screen)
+const PHOTO_STAGE = { accepted: "Ready", dispatched: "Dispatch" };
 const CHANNEL = { shopify: "Website", danube: "Danube", whatsapp: "WhatsApp", home_trial: "Website", manual: "Manual", crm: "CRM" };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -49,10 +52,11 @@ const api = DEMO ? (() => {   // time slots are saved on an order (key) or on a 
   },
   async upload(key, file) {
     const blob = await shrink(file);
-    const path = `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}/${Date.now()}.jpg`;
+    const path = `${key.replace(/[^a-zA-Z0-9_-]/g, "_")}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
     const { error } = await sb.storage.from("hf-oms").upload(path, blob, { contentType: "image/jpeg" });
     if (error) throw error; return path;
   },
+  async photos(key, stage, paths) { const { error } = await sb.rpc("fn_oms_photos", { p_key: key, p_stage: stage, p_paths: paths }); if (error) throw error; },
   async photoUrl(path) { const { data } = await sb.storage.from("hf-oms").createSignedUrl(path, 3600); return data?.signedUrl; },
   async setSlot(key, awb, v) {
     const { data, error } = await sb.rpc("fn_oms_set_slot", { p_key: key, p_awb: awb, p_date: v?.date || null, p_from: v?.from || null, p_to: v?.to || null, p_note: v?.note || null });
@@ -179,7 +183,7 @@ async function openOrder(key, refresh) {
   $("#dSub").textContent = `${CHANNEL[o.channel] || o.channel} · sent to warehouse ${o.released_at ? fmtTime(o.released_at) : "-"}`;
   const next = NEXT[stage];
   const exceptionBtns = EXC.filter((s) => s !== o.status).map((s) => `<button class="btn st s-${s} bg-bar" data-exc="${s}">${LABEL[s]}</button>`).join("");
-  const backBtn = EXC.includes(o.status) ? `<button class="btn" data-set="accepted">Back to Accepted</button>` : "";
+  const backBtn = EXC.includes(o.status) ? `<button class="btn" data-set="accepted">Back to Ready</button>` : "";
   const due = dueText(o);
   const mapQ = encodeURIComponent([o.address, o.city].filter(Boolean).join(", "));
   const isHf = state.me && state.me.role !== "warehouse";
@@ -188,12 +192,19 @@ async function openOrder(key, refresh) {
     ${canSwap ? `<td><button class="btn small${EXC.includes(o.status) ? " primary" : ""}" data-alt="${esc(l.line_no)}">Suggest alternative</button></td>` : ""}</tr>`).join("");
   const lastNote = EXC.includes(o.status) ? (o.events || []).filter((e) => e.kind === "status" && e.to === o.status).pop() : null;
   const shopEdits = (o.shopify_edits || []).map((x) => `<li>${esc(x.status === "pending" ? "Waiting" : x.status === "done" ? "Done" : x.status === "failed" ? "Failed" : x.status)}: ${esc(x.result || "queued")}</li>`).join("");
-  const events = await Promise.all((o.events || []).slice().reverse().map(async (e) => {
+  const events = await Promise.all((o.events || []).filter((e) => e.kind !== "photo").reverse().map(async (e) => {
     const photo = e.photo ? await api.photoUrl(e.photo) : null;
     const what = e.kind === "status" ? `<b>${esc(e.from ? LABEL[e.from] + " → " : "")}${esc(LABEL[e.to] || e.to)}</b>` : e.kind === "awb" ? "<b>AWB</b>" : "";
     return `<li><div class="who">${esc(e.by || "")}${e.company ? " · " + esc(e.company) : ""} · ${esc(fmtTime(e.at))}</div>
       <div>${what} ${esc(e.body || "")}</div>${photo ? `<a href="${esc(photo)}" target="_blank" rel="noopener"><img src="${esc(photo)}" alt="Photo"></a>` : ""}</li>`;
   }));
+  const shots = await Promise.all((o.events || []).filter((e) => e.kind === "photo" && e.photo).map(async (e) => ({ ...e, url: await api.photoUrl(e.photo) })));
+  const gallery = Object.entries(PHOTO_STAGE).map(([s, name]) => {
+    const mine = shots.filter((e) => e.to === s);
+    return `<div class="stage"><div class="stage-head"><b>${name}</b><span class="muted">${mine.length ? mine.length + " photo" + (mine.length > 1 ? "s" : "") : "No photos yet"}</span>
+      <button class="btn small" data-photo="${s}">Add photos</button></div>
+      <div class="thumbs">${mine.map((e) => `<a href="${esc(e.url)}" target="_blank" rel="noopener" title="${esc((e.by || "") + " · " + fmtTime(e.at))}"><img src="${esc(e.url)}" alt="${name} photo, ${esc(fmtTime(e.at))}"></a>`).join("")}</div></div>`;
+  }).join("");
   $("#dBody").innerHTML = `
     <div class="section"><h4>Status</h4>
       ${due ? `<p class="${isOverdue(o) ? "chip over" : "muted"}" style="display:inline-block">${esc(due)}</p>` : ""}
@@ -204,6 +215,7 @@ async function openOrder(key, refresh) {
       <p class="muted">${o.weight_kg ? "About " + esc(o.weight_kg) + " kg" : ""}${o.route === "heavy" ? " · Over 120 kg: Handpicked arranges transport" : ""}</p></div>
     ${isHf || o.slot ? `<div class="section"><h4>Customer time slot</h4>${o.slot ? `<p><b>${esc(slotText(o.slot))}</b>${o.slot.note ? " · " + esc(o.slot.note) : ""}</p>` : ""}
       ${isHf && !["delivered", "returned"].includes(o.status) ? slotFormHtml(o.slot, esc) : ""}</div>` : ""}
+    <div class="section"><h4>Photos</h4>${gallery}</div>
     <div class="section"><h4>Customer</h4><dl class="kv">
       <dt>Name</dt><dd>${esc(o.customer_name)}</dd>
       <dt>Phone</dt><dd>${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : "-"}</dd>
@@ -224,7 +236,7 @@ async function openOrder(key, refresh) {
     <div class="section"><h4>Comments and history</h4>
       <form id="commentForm" class="comment-box">
         <textarea id="commentText" rows="2" placeholder="Write a comment for Handpicked / the warehouse"></textarea>
-        <div class="row"><input id="commentPhoto" type="file" accept="image/*" capture="environment"><button class="btn primary">Add</button></div>
+        <div class="row wrap"><button class="btn" type="button" id="commentCam">Take photo</button><input id="commentPhoto" type="file" accept="image/*"><button class="btn primary">Add</button></div>
       </form>
       <ul class="timeline">${events.join("")}</ul></div>`;
   $("#drawer").hidden = false;
@@ -233,6 +245,8 @@ async function openOrder(key, refresh) {
   $("#dBody").querySelectorAll("[data-exc]").forEach((b) => b.onclick = () => exception(o, b.dataset.exc));
   $("#dBody").querySelectorAll("[data-alt]").forEach((b) => b.onclick = () => suggestAlternative(o, Number(b.dataset.alt)));
   $("#printSlip").onclick = () => printSlip(o);
+  $("#dBody").querySelectorAll("[data-photo]").forEach((b) => b.onclick = () => addPhotos(o, b.dataset.photo));
+  $("#commentCam").onclick = () => cameraInto($("#commentPhoto"), `${o.order_name}: comment photo`, o.order_key);
   wireSlotForm($("#dBody"), async (v) => {
     try { const res = await api.setSlot(o.order_key, o.awb_number || null, v); $("#dBody").dataset.dirty = ""; toast(slotSaved(res, v), 4000); await load(true); }
     catch (e) { toast(errMsg(e), 4000); }
@@ -262,7 +276,34 @@ async function openOrder(key, refresh) {
 async function act(fn, ok) {
   try { await fn(); toast(ok); $("#dBody").dataset.dirty = ""; await load(true); } catch (e) { toast(errMsg(e), 4000); }
 }
-async function changeStatus(o, s) { await act(() => api.setStatus(o.order_key, s), `${o.order_name}: ${LABEL[s]}`); }
+// upload the shots and file them under a stage
+async function savePhotos(key, stage, files) {
+  if (!files.length) return;
+  toast(`Uploading ${files.length} photo${files.length > 1 ? "s" : ""}…`, 60000);
+  const paths = [];
+  for (const f of files) paths.push(await api.upload(key, f));
+  await api.photos(key, stage, paths);
+}
+async function addPhotos(o, stage) {
+  const files = await takePhotos({ title: `${o.order_name}: ${PHOTO_STAGE[stage]} photos`, ok: "Save photos" });
+  if (files?.length) await act(() => savePhotos(o.order_key, stage, files), "Photos saved");
+}
+// marking Ready or Dispatched forward asks for photos first; "Back to Ready" and Delivered do not
+async function changeStatus(o, s) {
+  let files = [];
+  if (PHOTO_STAGE[s] && NEXT[stageOf(o.status)]?.[0] === s) {
+    files = await takePhotos({ title: `${o.order_name}: ${PHOTO_STAGE[s]} photos`, ok: NEXT[stageOf(o.status)][1], skip: "Continue without photo" });
+    if (!files) return;   // cancelled: the status stays
+  }
+  await act(async () => { await savePhotos(o.order_key, s, files); await api.setStatus(o.order_key, s); }, `${o.order_name}: ${LABEL[s]}`);
+}
+// one camera shot into a file field (comment and exception notes)
+async function cameraInto(input, title, key) {
+  if (key) $("#dBody").dataset.dirty = key;   // keep the minute refresh from redrawing the field
+  const files = await takePhotos({ title, ok: "Use photo", max: 1 });
+  if (!files?.length) return;
+  const dt = new DataTransfer(); dt.items.add(files[0]); input.files = dt.files;
+}
 function exception(o, s) {
   const dlg = $("#noteDlg");
   $("#noteTitle").textContent = `${o.order_name}: ${LABEL[s]}`;
@@ -273,6 +314,7 @@ function exception(o, s) {
     if (!note) { toast("Please write what happened."); return; }
     await act(async () => api.setStatus(o.order_key, s, note, file ? await api.upload(o.order_key, file) : null), `${o.order_name}: ${LABEL[s]}`);
   };
+  $("#noteCam").onclick = () => cameraInto($("#notePhoto"), `${o.order_name}: ${LABEL[s]} photo`);
   dlg.showModal();
 }
 
@@ -377,7 +419,7 @@ $("#board").onclick = (e) => { const c = e.target.closest(".card"); if (c) openO
 $("#closeDrawer").onclick = () => { $("#drawer").hidden = true; state.open = null; $("#dBody").dataset.dirty = ""; };
 $("#dBody").addEventListener("input", () => { if (state.open) $("#dBody").dataset.dirty = state.open; });
 $("#drawer").onclick = (e) => { if (e.target.id === "drawer") $("#closeDrawer").click(); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden && !$("#noteDlg").open) $("#closeDrawer").click(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden && !document.querySelector("dialog[open]")) $("#closeDrawer").click(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) refresh(true); });
 function showSetPassword(email) {
   $("#login").hidden = true; $("#app").hidden = true; $("#setpw").hidden = false;
@@ -444,12 +486,12 @@ function demoApi() {
     mk("#1043", "new", [L("als34", 6)], { cod_amount: 0, due_at: at18(1) }),          // over 120 kg: our transport
     mk("#1044", "new", [L("thermi815")], { due_at: iso(now - 1.5 * h) }),             // overdue
     mk("HT-261201-02", "new", [L("round15"), L("gy23")], { ...HT, due_at: at18(1) }),
-    // Accepted
+    // Ready
     mk("#1037", "accepted", [L("jf23")], { cod_amount: 640 }),
     mk("BB-S1-30000731002", "accepted", [L("sn815")], DN),
     mk("#1038", "accepted", [L("rod23"), L("greg1523")], { cod_amount: 2150, due_at: iso(now - 0.5 * h) }),
     mk("HT-261130-03", "accepted", [L("vyron23"), L("marble1523")], HT),
-    // Ready
+    // Ready (saved by an older version)
     mk("#1033", "ready", [L("ser1523")], { awb_number: "ELT12345678", cod_amount: 520 }),
     mk("#1034", "ready", [L("pluto1030", 2)], { awb_number: "ELT12345679" }),
     mk("HT-261130-01", "ready", [L("gl23")], HT),
@@ -515,7 +557,8 @@ function demoApi() {
     },
     async setSlot(k, awb, v) { const o = find(k); o.slot = v; ev(o, { kind: "comment", body: v ? "Customer time slot saved" : "Customer time slot removed" }); return { ok: true, told_elite: !!o.awb_number, live: true }; },
     async setCustomer(k, c, tell) { const o = find(k); Object.assign(o, { customer_name: c.name, phone: c.phone, address: c.address, city: c.city }); ev(o, { kind: "comment", body: "Customer details changed" }); return { ok: true, told_elite: tell && !!o.awb_number, live: true }; },
-    async upload() { return null; },
-    async photoUrl() { return null; },
+    async upload(k, file) { return URL.createObjectURL(file); },
+    async photos(k, stage, paths) { paths.forEach((p) => ev(find(k), { kind: "photo", to: stage, photo: p })); },
+    async photoUrl(p) { return p; },
   };
 }
